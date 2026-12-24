@@ -1,2 +1,100 @@
-# rembly
-remboursement et frais de mission management
+# Rembly
+
+Rembly is an open-source, self-hostable expense reimbursement app. The intended workflow is simple: a company configures its process, an employee uploads and checks a receipt, a model suggests values, and a human makes every consequential decision.
+
+> **Milestones 1 and 2 are complete.** The repository/runtime and tenant-safe identity layer are working. The remaining expense, extraction, workflow, and administration features are implemented in later gated milestones.
+
+## Stack
+
+- Next.js App Router, TypeScript, Tailwind CSS, shadcn/ui, English/French PWA
+- FastAPI and Pydantic v2
+- MongoDB with Beanie on PyMongo's asynchronous driver (never Motor)
+- GridFS-oriented file abstraction, implemented in a later milestone
+- Separate Python worker and MongoDB lease-based job queue, implemented incrementally
+- Docker Compose with a single-node MongoDB replica set for transactions
+
+## Start the app
+
+Requirements: Docker Engine with the Docker Compose v2 plugin.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+Then open:
+
+- Web app: <http://localhost:3000>
+- API documentation: <http://localhost:8000/docs>
+- API liveness: <http://localhost:8000/livez>
+- API readiness and MongoDB status: <http://localhost:8000/readyz>
+
+Bootstrap the first company and administrator with the CLI. It prompts for the password so it does not enter shell history:
+
+```bash
+docker compose exec api python -m rembly.cli seed \
+  --organization-slug demo-company \
+  --organization-name "Demo Company" \
+  --admin-email admin@example.com
+```
+
+Then sign in at <http://localhost:3000/en/sign-in>.
+
+`docker compose ps` should report MongoDB, API, worker, and web as healthy. MongoDB is initialized as `rs0` so transaction support is available even in the one-node development deployment. Stop the stack with `docker compose down`; add `-v` only when you intentionally want to erase local data.
+
+## Development
+
+API dependencies use `uv` and a committed `uv.lock`; web dependencies use npm and a committed `package-lock.json`.
+
+```bash
+make lint
+make test
+make build
+```
+
+Or run the individual checks:
+
+```bash
+cd apps/api
+uv sync --locked --dev
+uv run --locked ruff check src tests
+uv run --locked mypy src tests
+uv run --locked pytest
+
+cd ../web
+npm ci
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+The API tests require the real MongoDB replica set started by Compose. CI starts an isolated replica set and runs the full authentication/tenant-isolation suite, then separately starts the complete Compose stack and probes its health.
+
+## Repository layout
+
+```text
+apps/
+  api/       FastAPI app, worker, MongoDB configuration, and pytest suite
+  web/       Next.js PWA, translated UI, and TypeScript application
+docs/        Architecture, configuration, privacy, and decision records
+deploy/      Reserved for operational assets beyond the Compose topology
+```
+
+Detailed references:
+
+- [Architecture](docs/architecture.md)
+- [Configuration](docs/configuration.md)
+- [Data privacy and retention](docs/data-privacy.md)
+- [Architecture decisions](docs/decisions.md)
+
+## Security and privacy
+
+Do not commit `.env` or provider credentials. Uploaded receipt content must never be logged, returned by public URL, or exposed to a different company. Production authentication, permission enforcement, retention deletion, and privacy export jobs are added in later milestones.
+
+Rembly is designed for server-side tenant isolation: every business query is scoped by the `orgId` from the authenticated session, never from client input.
+
+## License
+
+Rembly is licensed under the GNU Affero General Public License v3.0. See [LICENSE](LICENSE).
+
+The separately bundled MongoDB server is a third-party database distributed under the Server Side Public License (SSPL), not the AGPL. Review the MongoDB licensing terms when choosing a self-hosted production deployment.

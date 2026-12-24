@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Rembly
+.DS_Store
+.env
+*.tsbuildinfo
+apps/web/.next/
+apps/web/out/
+apps/web/node_modules/
+playwright-report/
+test-results/

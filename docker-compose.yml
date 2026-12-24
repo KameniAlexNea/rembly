@@ -1,0 +1,124 @@
+name: rembly
+
+services:
+  mongo:
+    image: mongo:8.0.40
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  mongo-init:
+    image: mongo:8.0.40
+    depends_on:
+      mongo:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mongosh --host mongo:27017 --quiet --eval '
+          try {
+            if (rs.status().ok !== 1) {
+              quit(1);
+            }
+          } catch (error) {
+            rs.initiate({
+              _id: "rs0",
+              members: [{ _id: 0, host: "mongo:27017" }]
+            });
+          }
+        '
+        for attempt in $(seq 1 30); do
+          if mongosh --host mongo:27017 --quiet --eval '
+            if (db.hello().isWritablePrimary !== true) {
+              quit(1);
+            }
+          '; then
+            exit 0
+          fi
+          sleep 1
+        done
+        exit 1
+    restart: "no"
+
+  api:
+    build:
+      context: apps/api
+    environment:
+      REMBLY_ENV: ${REMBLY_ENV:-development}
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/rembly?replicaSet=rs0}
+      SESSION_SECRET: ${SESSION_SECRET:-development-only-change-me-32-characters}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/readyz', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: apps/api
+    command: ["python", "-m", "rembly.worker"]
+    environment:
+      REMBLY_ENV: ${REMBLY_ENV:-development}
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/rembly?replicaSet=rs0}
+      JOB_POLL_SECONDS: ${JOB_POLL_SECONDS:-2}
+      SESSION_SECRET: ${SESSION_SECRET:-development-only-change-me-32-characters}
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/rembly-worker-ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: apps/web
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:3000/en').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  mongo-data:
