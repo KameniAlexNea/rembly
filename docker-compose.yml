@@ -2,7 +2,8 @@ name: rembly
 
 services:
   mongo:
-    image: mongo:8.0.40
+    profiles: ["local-mongo"]
+    image: mongo:latest
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
       - "127.0.0.1:${MONGO_PORT:-27017}:27017"
@@ -17,7 +18,8 @@ services:
     restart: unless-stopped
 
   mongo-init:
-    image: mongo:8.0.40
+    profiles: ["local-mongo"]
+    image: mongo:latest
     depends_on:
       mongo:
         condition: service_healthy
@@ -59,9 +61,6 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-development-only-change-me-32-characters}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
-    depends_on:
-      mongo-init:
-        condition: service_completed_successfully
     ports:
       - "${API_PORT:-8000}:8000"
     healthcheck:
@@ -85,9 +84,6 @@ services:
       MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/rembly?replicaSet=rs0}
       JOB_POLL_SECONDS: ${JOB_POLL_SECONDS:-2}
       SESSION_SECRET: ${SESSION_SECRET:-development-only-change-me-32-characters}
-    depends_on:
-      mongo-init:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/rembly-worker-ready"]
       interval: 10s

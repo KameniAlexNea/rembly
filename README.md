@@ -15,11 +15,19 @@ Rembly is an open-source, self-hostable expense reimbursement app. The intended 
 
 ## Start the app
 
-Requirements: Docker Engine with the Docker Compose v2 plugin.
+Requirements: Docker Engine with the Docker Compose v2 plugin, plus a MongoDB replica set.
+
+Set `MONGODB_URI` in `.env` to your MongoDB connection string, then:
 
 ```bash
 cp .env.example .env
 docker compose up --build
+```
+
+To use the bundled local MongoDB replica set instead, enable the `local-mongo` profile:
+
+```bash
+docker compose --profile local-mongo up --build
 ```
 
 Then open:
@@ -29,7 +37,9 @@ Then open:
 - API liveness: <http://localhost:8000/livez>
 - API readiness and MongoDB status: <http://localhost:8000/readyz>
 
-Bootstrap the first company and administrator with the CLI. It prompts for the password so it does not enter shell history:
+Create a company workspace and its first administrator at <http://localhost:3000/en/sign-up>, then sign in at <http://localhost:3000/en/sign-in>.
+
+Alternatively, bootstrap the first company and administrator with the CLI. It prompts for the password so it does not enter shell history:
 
 ```bash
 docker compose exec api python -m rembly.cli seed \
@@ -38,9 +48,7 @@ docker compose exec api python -m rembly.cli seed \
   --admin-email admin@example.com
 ```
 
-Then sign in at <http://localhost:3000/en/sign-in>.
-
-`docker compose ps` should report MongoDB, API, worker, and web as healthy. MongoDB is initialized as `rs0` so transaction support is available even in the one-node development deployment. Stop the stack with `docker compose down`; add `-v` only when you intentionally want to erase local data.
+`docker compose ps` should report API, worker, and web as healthy (plus MongoDB when using the `local-mongo` profile, initialized as `rs0` for transaction support). Stop the stack with `docker compose down`; add `-v` only when you intentionally want to erase local data.
 
 ## Development
 
@@ -68,7 +76,7 @@ npx tsc --noEmit
 npm run build
 ```
 
-The API tests require the real MongoDB replica set started by Compose. CI starts an isolated replica set and runs the full authentication/tenant-isolation suite, then separately starts the complete Compose stack and probes its health.
+The API tests require a real MongoDB replica set: start the bundled one with `docker compose --profile local-mongo up -d mongo mongo-init`, or point `TEST_MONGODB_URI` at another replica set. CI starts an isolated replica set and runs the full authentication/tenant-isolation suite, then separately starts the complete Compose stack and probes its health.
 
 ## Repository layout
 

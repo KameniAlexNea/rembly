@@ -5,8 +5,8 @@ Copy `.env.example` to `.env` before starting Compose. The checked-in example co
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `REMBLY_ENV` | `development` | Runtime environment returned by readiness; use `production` outside local development. |
-| `MONGODB_URI` | `mongodb://mongo:27017/rembly?replicaSet=rs0` | MongoDB connection string. Keep `replicaSet=rs0` for transactions. |
-| `MONGO_PORT` | `27017` | Loopback-only host port bound to MongoDB. Add authentication, TLS, and a reviewed production network policy before remote use. |
+| `MONGODB_URI` | `mongodb://mongo:27017/rembly?replicaSet=rs0` | MongoDB connection string. Use an external server by setting this explicitly; the default targets the bundled MongoDB started with `--profile local-mongo`. Keep `replicaSet=rs0` for transactions. |
+| `MONGO_PORT` | `27017` | Loopback-only host port for the optional bundled MongoDB (`--profile local-mongo`). Add authentication, TLS, and a reviewed production network policy before remote use. |
 | `API_PORT` | `8000` | Host port for FastAPI. |
 | `WEB_PORT` | `3000` | Host port for Next.js. |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8000` | Browser-visible API origin embedded into the web build. Rebuild the web image after changing it. |

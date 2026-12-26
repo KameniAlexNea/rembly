@@ -30,4 +30,4 @@ down:
 	docker compose down
 
 logs:
-	docker compose logs -f api worker web mongo
+	docker compose logs -f api worker web
