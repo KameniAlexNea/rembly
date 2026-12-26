@@ -36,9 +36,9 @@ The PWA caches no receipt or API response. It caches only public navigation/asse
 
 Python uses exact direct versions in `pyproject.toml` plus `uv.lock`. Web direct dependencies are exact in `package.json` plus `package-lock.json`. Container base images and key tooling use pinned release tags.
 
-## 10. Organization slug identifies the login tenant
+## 10. Organization SIREN identifies the login tenant
 
-Employees sign in with an organization slug, email, and password. The server resolves the slug to an organization and scopes all subsequent user/session queries with that organization ID. This avoids global email uniqueness and supports the same email in different companies.
+Employees sign in with a company SIREN, email, and password. The server resolves the SIREN to an organization and scopes all subsequent user/session queries with that organization ID. This avoids global email uniqueness and supports the same email in different companies. SIREN (9 digits, Luhn-validated) identifies the company; SIRET establishment identifiers are out of scope for the organization record.
 
 ## 11. Opaque HMAC-signed session cookies
 

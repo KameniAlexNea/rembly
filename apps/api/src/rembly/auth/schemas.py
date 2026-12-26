@@ -1,8 +1,9 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic.networks import EmailStr
 
+from rembly.models.organization import validate_siren
 from rembly.models.user import Role
 
 
@@ -11,21 +12,27 @@ class StrictInput(BaseModel):
 
 
 class LoginInput(StrictInput):
-    organization: str = Field(min_length=2, max_length=63, pattern=r"^[a-z0-9-]+$")
+    siren: str = Field(min_length=9, max_length=9, pattern=r"^[0-9]{9}$")
     email: EmailStr
     password: SecretStr = Field(min_length=1, max_length=1024)
 
+    @field_validator("siren")
+    @classmethod
+    def validate_siren_field(cls, value: str) -> str:
+        return validate_siren(value)
+
 
 class RegisterInput(StrictInput):
-    organization: str = Field(
-        min_length=2,
-        max_length=63,
-        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$",
-    )
+    siren: str = Field(min_length=9, max_length=9, pattern=r"^[0-9]{9}$")
     organization_name: str = Field(alias="organizationName", min_length=1, max_length=120)
     email: EmailStr
     password: SecretStr = Field(min_length=12, max_length=1024)
     locale: Literal["en", "fr"] = "en"
+
+    @field_validator("siren")
+    @classmethod
+    def validate_siren_field(cls, value: str) -> str:
+        return validate_siren(value)
 
 
 class UserView(BaseModel):

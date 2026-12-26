@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type SignInMessages = {
-  organization: string;
+  siren: string;
   email: string;
   password: string;
   signIn: string;
@@ -38,7 +38,7 @@ export function SignInForm({
           credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            organization: values.get("organization"),
+            siren: values.get("siren"),
             email: values.get("email"),
             password: values.get("password"),
           }),
@@ -60,16 +60,18 @@ export function SignInForm({
   return (
     <form className="mt-8 space-y-5" onSubmit={submit}>
       <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="organization">
-          {messages.organization}
+        <label className="mb-2 block text-sm font-semibold" htmlFor="siren">
+          {messages.siren}
         </label>
         <input
           className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="organization"
-          name="organization"
-          autoCapitalize="none"
-          autoComplete="organization"
-          pattern="[a-z0-9\-]+"
+          id="siren"
+          name="siren"
+          autoComplete="off"
+          inputMode="numeric"
+          maxLength={9}
+          minLength={9}
+          pattern="[0-9]{9}"
           required
         />
       </div>

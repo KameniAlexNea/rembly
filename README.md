@@ -43,7 +43,7 @@ Alternatively, bootstrap the first company and administrator with the CLI. It pr
 
 ```bash
 docker compose exec api python -m rembly.cli seed \
-  --organization-slug demo-company \
+  --siren 100000009 \
   --organization-name "Demo Company" \
   --admin-email admin@example.com
 ```

@@ -11,7 +11,7 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
     response = await auth_client.post(
         "/auth/register",
         json={
-            "organization": "new-co",
+            "siren": "100000009",
             "organizationName": "New Co",
             "email": "Owner@NewCo.example.com",
             "password": "long-enough-password",
@@ -26,7 +26,7 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
     csrf_cookie = auth_client.cookies.get("rembly_csrf")
     assert csrf_cookie
 
-    organization = await Organization.find_one({"slug": "new-co"})
+    organization = await Organization.find_one({"siren": "100000009"})
     assert organization is not None
     assert organization.name == "New Co"
     assert organization.locale == "fr"
@@ -44,7 +44,7 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
 
     organization_response = await auth_client.get("/organizations/me")
     assert organization_response.status_code == 200
-    assert organization_response.json()["slug"] == "new-co"
+    assert organization_response.json()["siren"] == "100000009"
 
     users = await auth_client.get("/admin/users")
     assert users.status_code == 200
@@ -55,7 +55,7 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
     login = await auth_client.post(
         "/auth/login",
         json={
-            "organization": "new-co",
+            "siren": "100000009",
             "email": "owner@newco.example.com",
             "password": "long-enough-password",
         },
@@ -64,9 +64,9 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
 
 
 @pytest.mark.asyncio
-async def test_register_rejects_taken_organization_slug(auth_client: httpx.AsyncClient) -> None:
+async def test_register_rejects_taken_siren(auth_client: httpx.AsyncClient) -> None:
     payload = {
-        "organization": "taken-slug",
+        "siren": "200000008",
         "organizationName": "First Co",
         "email": "first@example.com",
         "password": "long-enough-password",
@@ -87,13 +87,15 @@ async def test_register_rejects_taken_organization_slug(auth_client: httpx.Async
 @pytest.mark.asyncio
 async def test_register_validates_input(auth_client: httpx.AsyncClient) -> None:
     valid = {
-        "organization": "valid-co",
+        "siren": "300000007",
         "organizationName": "Valid Co",
         "email": "valid@example.com",
         "password": "long-enough-password",
     }
     invalid_payloads = [
-        {**valid, "organization": "Not A Slug"},
+        {**valid, "siren": "123456789"},
+        {**valid, "siren": "12345678"},
+        {**valid, "siren": "abcdefghi"},
         {**valid, "password": "too-short"},
         {**valid, "email": "not-an-email"},
         {**valid, "organizationName": ""},

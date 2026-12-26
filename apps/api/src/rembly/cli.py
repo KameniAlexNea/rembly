@@ -7,14 +7,14 @@ from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.passwords import hash_password
 from rembly.database import create_mongo_client, init_database
-from rembly.models.organization import Organization, new_organization
+from rembly.models.organization import Organization, new_organization, validate_siren
 from rembly.models.team import Team
 from rembly.models.user import Role, User
 
 
 async def seed_company(
     *,
-    organization_slug: str,
+    siren: str,
     organization_name: str,
     admin_email: str,
     admin_password: str,
@@ -26,12 +26,12 @@ async def seed_company(
     client = create_mongo_client(settings)
     try:
         await init_database(client)
-        organization = await Organization.find_one({"slug": organization_slug})
+        organization = await Organization.find_one({"siren": siren})
         if organization is None:
-            organization = new_organization(slug=organization_slug, name=organization_name)
+            organization = new_organization(siren=siren, name=organization_name)
             await organization.insert()
         elif organization.name != organization_name:
-            raise RuntimeError("organization slug already belongs to another company")
+            raise RuntimeError("organization SIREN already belongs to another company")
 
         if organization.id is None:
             raise RuntimeError("organization was not persisted")
@@ -59,7 +59,7 @@ async def seed_company(
             await team.insert()
             if team.id is not None:
                 await user.set({"teamIds": [team.id]})
-        print(f"Seeded organization {organization.slug} with admin {email}.")
+        print(f"Seeded organization {organization.siren} with admin {email}.")
     finally:
         await client.close()
 
@@ -68,7 +68,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m rembly.cli")
     subcommands = parser.add_subparsers(dest="command", required=True)
     seed = subcommands.add_parser("seed", help="Create the first company and administrator")
-    seed.add_argument("--organization-slug", required=True)
+    seed.add_argument("--siren", required=True, help="9-digit SIREN of the company")
     seed.add_argument("--organization-name", required=True)
     seed.add_argument("--admin-email", required=True)
     seed.add_argument(
@@ -89,9 +89,13 @@ def main() -> None:
         if len(password) < 12:
             raise SystemExit("The initial password must contain at least 12 characters.")
         try:
+            siren = validate_siren(args.siren.strip())
+        except ValueError as error:
+            raise SystemExit("The SIREN must be a valid 9-digit SIREN.") from error
+        try:
             asyncio.run(
                 seed_company(
-                    organization_slug=args.organization_slug.strip().lower(),
+                    siren=siren,
                     organization_name=args.organization_name,
                     admin_email=args.admin_email,
                     admin_password=password,

@@ -132,7 +132,7 @@ async def consume_login_attempt(organization: Organization, email: str, host: st
 
 @router.post("/login", response_model=SessionView, response_model_by_alias=True)
 async def login(payload: LoginInput, request: Request, response: Response) -> SessionView:
-    organization = await Organization.find_one({"slug": payload.organization, "active": True})
+    organization = await Organization.find_one({"siren": payload.siren, "active": True})
     if organization is None:
         await verify_without_user(payload.password.get_secret_value())
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
@@ -175,7 +175,7 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
 )
 async def register(payload: RegisterInput, request: Request, response: Response) -> SessionView:
     organization = new_organization(
-        slug=payload.organization,
+        siren=payload.siren,
         name=payload.organization_name,
         locale=payload.locale,
     )
@@ -184,7 +184,7 @@ async def register(payload: RegisterInput, request: Request, response: Response)
     except DuplicateKeyError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Organization slug already exists",
+            detail="Organization SIREN already exists",
         ) from error
     if organization.id is None:
         raise RuntimeError("persisted organization is required")

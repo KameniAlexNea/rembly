@@ -19,7 +19,7 @@ type SessionUser = {
 
 type Organization = {
   id: string;
-  slug: string;
+  siren: string;
   name: string;
   locale: string;
   active: boolean;
@@ -47,7 +47,7 @@ type DashboardMessages = {
   yourAccount: string;
   workspace: string;
   companyName: string;
-  companySlug: string;
+  companySiren: string;
   email: string;
   roles: string;
   teamMembers: string;
@@ -261,8 +261,8 @@ export function Dashboard({
                       <dd className="mt-1 font-semibold">{organization.name}</dd>
                     </div>
                     <div>
-                      <dt className="text-[var(--text)]/60">{messages.companySlug}</dt>
-                      <dd className="mt-1 font-mono">{organization.slug}</dd>
+                      <dt className="text-[var(--text)]/60">{messages.companySiren}</dt>
+                      <dd className="mt-1 font-mono">{organization.siren}</dd>
                     </div>
                     <div>
                       <dt className="text-[var(--text)]/60">{messages.language}</dt>

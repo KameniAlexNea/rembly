@@ -25,7 +25,7 @@ async def get_organization(context: Authenticated) -> OrganizationView:
         raise RuntimeError("persisted organization is required")
     return OrganizationView(
         id=str(organization.id),
-        slug=organization.slug,
+        siren=organization.siren,
         name=organization.name,
         locale=organization.locale,
         active=organization.active,

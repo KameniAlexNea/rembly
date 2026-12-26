@@ -5,27 +5,16 @@ import { useRouter } from "next/navigation";
 
 type SignUpMessages = {
   organizationName: string;
-  organization: string;
-  organizationHint: string;
+  siren: string;
+  sirenHint: string;
   email: string;
   password: string;
   passwordHint: string;
   createAccount: string;
   creatingAccount: string;
-  slugTaken: string;
+  sirenTaken: string;
   registrationFailed: string;
 };
-
-function slugify(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 63)
-    .replace(/-+$/g, "");
-}
 
 export function SignUpForm({
   locale,
@@ -36,17 +25,7 @@ export function SignUpForm({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [organizationName, setOrganizationName] = useState("");
-  const [organization, setOrganization] = useState("");
-  const [slugEdited, setSlugEdited] = useState(false);
   const router = useRouter();
-
-  function onNameChange(value: string) {
-    setOrganizationName(value);
-    if (!slugEdited) {
-      setOrganization(slugify(value));
-    }
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,7 +41,7 @@ export function SignUpForm({
           credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            organization: values.get("organization"),
+            siren: values.get("siren"),
             organizationName: values.get("organizationName"),
             email: values.get("email"),
             password: values.get("password"),
@@ -75,7 +54,7 @@ export function SignUpForm({
         router.push(`/${locale}/dashboard`);
         return;
       }
-      setError(response.status === 409 ? messages.slugTaken : messages.registrationFailed);
+      setError(response.status === 409 ? messages.sirenTaken : messages.registrationFailed);
     } catch {
       setError(messages.registrationFailed);
     } finally {
@@ -95,31 +74,25 @@ export function SignUpForm({
           name="organizationName"
           autoComplete="organization"
           maxLength={120}
-          onChange={(event) => onNameChange(event.target.value)}
           required
-          value={organizationName}
         />
       </div>
       <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="organization">
-          {messages.organization}
+        <label className="mb-2 block text-sm font-semibold" htmlFor="siren">
+          {messages.siren}
         </label>
         <input
           className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="organization"
-          name="organization"
-          autoCapitalize="none"
-          maxLength={63}
-          minLength={2}
-          onChange={(event) => {
-            setSlugEdited(true);
-            setOrganization(event.target.value);
-          }}
-          pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+          id="siren"
+          name="siren"
+          autoComplete="off"
+          inputMode="numeric"
+          maxLength={9}
+          minLength={9}
+          pattern="[0-9]{9}"
           required
-          value={organization}
         />
-        <p className="mt-2 text-xs text-[var(--text)]/60">{messages.organizationHint}</p>
+        <p className="mt-2 text-xs text-[var(--text)]/60">{messages.sirenHint}</p>
       </div>
       <div>
         <label className="mb-2 block text-sm font-semibold" htmlFor="email">

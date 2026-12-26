@@ -8,12 +8,12 @@ from rembly.models.user import Role, User
 
 
 async def create_company(
-    slug: str,
+    siren: str,
     email: str,
     *,
     roles: list[Role] | None = None,
 ) -> tuple[Organization, User]:
-    organization = new_organization(slug=slug, name=slug.title())
+    organization = new_organization(siren=siren, name=f"Company {siren}")
     await organization.insert()
     if organization.id is None:
         raise AssertionError("organization was not inserted")
@@ -29,21 +29,21 @@ async def create_company(
 
 async def login(
     client: httpx.AsyncClient,
-    organization: str,
+    siren: str,
     email: str,
     password: str = "correct-password-123",
 ) -> httpx.Response:
     return await client.post(
         "/auth/login",
-        json={"organization": organization, "email": email, "password": password},
+        json={"siren": siren, "email": email, "password": password},
     )
 
 
 @pytest.mark.asyncio
 async def test_login_session_csrf_and_logout(auth_client: httpx.AsyncClient) -> None:
-    _, user = await create_company("acme", "admin@acme.example.com")
+    _, user = await create_company("100000009", "admin@acme.example.com")
 
-    response = await login(auth_client, "acme", str(user.email))
+    response = await login(auth_client, "100000009", str(user.email))
 
     assert response.status_code == 200
     assert response.json()["user"]["orgId"] == str(user.org_id)
@@ -68,9 +68,9 @@ async def test_login_session_csrf_and_logout(auth_client: httpx.AsyncClient) -> 
 
 @pytest.mark.asyncio
 async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> None:
-    _, first = await create_company("alpha", "admin@alpha.example.com")
-    _, second = await create_company("beta", "admin@beta.example.com")
-    assert (await login(auth_client, "alpha", str(first.email))).status_code == 200
+    _, first = await create_company("200000008", "admin@alpha.example.com")
+    _, second = await create_company("300000007", "admin@beta.example.com")
+    assert (await login(auth_client, "200000008", str(first.email))).status_code == 200
     csrf_cookie = auth_client.cookies.get("rembly_csrf")
     assert csrf_cookie
 
@@ -116,7 +116,7 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
     assert logout_response.status_code == 200
     login_response = await login(
         auth_client,
-        "alpha",
+        "200000008",
         str(employee.email),
         "employee-password-123",
     )
@@ -126,13 +126,13 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
 
 @pytest.mark.asyncio
 async def test_login_is_rate_limited(auth_client: httpx.AsyncClient) -> None:
-    _, user = await create_company("rate-limit", "admin@rate-limit.example.com")
+    _, user = await create_company("400000006", "admin@rate-limit.example.com")
 
     for _ in range(10):
-        response = await login(auth_client, "rate-limit", str(user.email), "wrong")
+        response = await login(auth_client, "400000006", str(user.email), "wrong")
         assert response.status_code == 401
 
-    blocked = await login(auth_client, "rate-limit", str(user.email), "wrong")
+    blocked = await login(auth_client, "400000006", str(user.email), "wrong")
     assert blocked.status_code == 429
 
 
