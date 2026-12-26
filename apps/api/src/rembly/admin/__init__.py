@@ -1,0 +1,1 @@
+"""Administrative tenant endpoints."""
