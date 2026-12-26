@@ -46,7 +46,7 @@ export function SignInForm({
       );
 
       if (response.ok) {
-        router.push(`/${locale}/account`);
+        router.push(`/${locale}/dashboard`);
         return;
       }
       setError(response.status === 429 ? messages.rateLimited : messages.loginFailed);
@@ -69,7 +69,7 @@ export function SignInForm({
           name="organization"
           autoCapitalize="none"
           autoComplete="organization"
-          pattern="[a-z0-9-]+"
+          pattern="[a-z0-9\-]+"
           required
         />
       </div>
