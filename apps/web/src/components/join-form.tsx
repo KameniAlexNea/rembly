@@ -1,31 +1,31 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
 
-type SignUpMessages = {
-  organizationName: string;
-  siren: string;
-  sirenHint: string;
+type JoinMessages = {
   email: string;
   password: string;
   passwordHint: string;
-  createAccount: string;
-  creatingAccount: string;
-  sirenTaken: string;
-  registrationFailed: string;
+  joinSubmit: string;
+  joinSubmitting: string;
+  joinSuccess: string;
+  joinFailed: string;
+  joinNoCompany: string;
+  joinAccountExists: string;
+  signIn: string;
 };
 
-export function SignUpForm({
+export function JoinForm({
   locale,
   messages,
 }: {
   locale: "en" | "fr";
-  messages: SignUpMessages;
+  messages: JoinMessages;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const router = useRouter();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,65 +35,52 @@ export function SignUpForm({
 
     try {
       const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/auth/register`,
+        `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/auth/join`,
         {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            siren: values.get("siren"),
-            organizationName: values.get("organizationName"),
             email: values.get("email"),
             password: values.get("password"),
-            locale,
           }),
         },
       );
 
       if (response.ok) {
-        router.push(`/${locale}/dashboard`);
+        setDone(true);
         return;
       }
-      setError(response.status === 409 ? messages.sirenTaken : messages.registrationFailed);
+      if (response.status === 404) {
+        setError(messages.joinNoCompany);
+      } else if (response.status === 409) {
+        setError(messages.joinAccountExists);
+      } else {
+        setError(messages.joinFailed);
+      }
     } catch {
-      setError(messages.registrationFailed);
+      setError(messages.joinFailed);
     } finally {
       setSubmitting(false);
     }
   }
 
+  if (done) {
+    return (
+      <div className="mt-8 space-y-5">
+        <p className="leading-7">{messages.joinSuccess}</p>
+        <Link
+          className="inline-block rounded-xl bg-[var(--primary)] px-5 py-3 font-semibold text-white"
+          href={`/${locale}`}
+        >
+          {messages.signIn}
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <form className="mt-8 space-y-5" onSubmit={submit}>
-      <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="organizationName">
-          {messages.organizationName}
-        </label>
-        <input
-          className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="organizationName"
-          name="organizationName"
-          autoComplete="organization"
-          maxLength={120}
-          required
-        />
-      </div>
-      <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="siren">
-          {messages.siren}
-        </label>
-        <input
-          className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="siren"
-          name="siren"
-          autoComplete="off"
-          inputMode="numeric"
-          maxLength={9}
-          minLength={9}
-          pattern="[0-9]{9}"
-          required
-        />
-        <p className="mt-2 text-xs text-[var(--text)]/60">{messages.sirenHint}</p>
-      </div>
       <div>
         <label className="mb-2 block text-sm font-semibold" htmlFor="email">
           {messages.email}
@@ -131,7 +118,7 @@ export function SignUpForm({
         disabled={submitting}
         type="submit"
       >
-        {submitting ? messages.creatingAccount : messages.createAccount}
+        {submitting ? messages.joinSubmitting : messages.joinSubmit}
       </button>
     </form>
   );

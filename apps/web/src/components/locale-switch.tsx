@@ -5,13 +5,13 @@ export function LocaleSwitch({
   path,
 }: {
   locale: "en" | "fr";
-  path: "sign-in" | "sign-up" | "dashboard";
+  path: "" | "register-organization" | "join" | "dashboard";
 }) {
   const nextLocale = locale === "en" ? "fr" : "en";
   return (
     <Link
       className="rounded-full border border-[var(--dark)]/15 bg-white px-4 py-2 text-sm font-semibold"
-      href={`/${nextLocale}/${path}`}
+      href={`/${nextLocale}${path ? `/${path}` : ""}`}
       hrefLang={nextLocale}
     >
       {locale === "en" ? "Français" : "English"}

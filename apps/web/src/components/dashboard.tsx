@@ -20,6 +20,7 @@ type SessionUser = {
 type Organization = {
   id: string;
   siren: string;
+  domain: string;
   name: string;
   locale: string;
   active: boolean;
@@ -48,6 +49,7 @@ type DashboardMessages = {
   workspace: string;
   companyName: string;
   companySiren: string;
+  companyDomain: string;
   email: string;
   roles: string;
   teamMembers: string;
@@ -61,7 +63,10 @@ type DashboardMessages = {
   signOut: string;
   signOutFailed: string;
   activeLabel: string;
-  inactiveLabel: string;
+  pendingApprovalLabel: string;
+  approve: string;
+  approving: string;
+  approveFailed: string;
   language: string;
 };
 
@@ -90,6 +95,8 @@ export function Dashboard({
   const [teams, setTeams] = useState<Team[]>([]);
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -140,6 +147,30 @@ export function Dashboard({
     };
   }, []);
 
+  async function approveUser(userId: string) {
+    setApprovingId(userId);
+    setActionError(null);
+    try {
+      const response = await fetch(`${API_URL}/admin/users/${userId}/approve`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-CSRF-Token": cookieValue("rembly_csrf") ?? "" },
+      });
+      if (!response.ok) {
+        setActionError(messages.approveFailed);
+        return;
+      }
+      const approved = (await response.json()) as AdminUser;
+      setUsers((current) =>
+        current.map((member) => (member.id === approved.id ? approved : member)),
+      );
+    } catch {
+      setActionError(messages.approveFailed);
+    } finally {
+      setApprovingId(null);
+    }
+  }
+
   async function signOut() {
     setSigningOut(true);
     setLogoutError(null);
@@ -153,7 +184,7 @@ export function Dashboard({
         setLogoutError(messages.signOutFailed);
         return;
       }
-      router.replace(`/${locale}/sign-in`);
+      router.replace(`/${locale}`);
     } catch {
       setLogoutError(messages.signOutFailed);
     } finally {
@@ -196,7 +227,7 @@ export function Dashboard({
             <p>{messages.sessionExpired}</p>
             <Link
               className="inline-block rounded-xl bg-[var(--primary)] px-5 py-3 font-semibold text-white"
-              href={`/${locale}/sign-in`}
+              href={`/${locale}`}
             >
               {messages.signIn}
             </Link>
@@ -265,6 +296,10 @@ export function Dashboard({
                       <dd className="mt-1 font-mono">{organization.siren}</dd>
                     </div>
                     <div>
+                      <dt className="text-[var(--text)]/60">{messages.companyDomain}</dt>
+                      <dd className="mt-1 font-mono">{organization.domain}</dd>
+                    </div>
+                    <div>
                       <dt className="text-[var(--text)]/60">{messages.language}</dt>
                       <dd className="mt-1 font-semibold">{organization.locale}</dd>
                     </div>
@@ -293,9 +328,25 @@ export function Dashboard({
                             ))}
                           </div>
                         </div>
-                        <span className="text-xs font-semibold text-[var(--text)]/60">
-                          {member.active ? messages.activeLabel : messages.inactiveLabel}
-                        </span>
+                        {member.active ? (
+                          <span className="text-xs font-semibold text-[var(--text)]/60">
+                            {messages.activeLabel}
+                          </span>
+                        ) : (
+                          <div className="flex items-center gap-3">
+                            <span className="text-xs font-semibold text-[var(--text)]/60">
+                              {messages.pendingApprovalLabel}
+                            </span>
+                            <button
+                              className="rounded-full bg-[var(--primary)] px-3 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                              disabled={approvingId === member.id}
+                              onClick={() => approveUser(member.id)}
+                              type="button"
+                            >
+                              {approvingId === member.id ? messages.approving : messages.approve}
+                            </button>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -321,6 +372,12 @@ export function Dashboard({
                   )}
                 </section>
               </div>
+            ) : null}
+
+            {actionError ? (
+              <p aria-live="polite" className="text-sm font-semibold text-red-700">
+                {actionError}
+              </p>
             ) : null}
 
             {logoutError ? (
