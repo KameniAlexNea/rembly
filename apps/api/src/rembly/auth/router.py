@@ -12,7 +12,7 @@ from rembly.auth.passwords import (
     verify_password,
     verify_without_user,
 )
-from rembly.auth.schemas import LoginInput, RegisterInput, SessionView, UserView
+from rembly.auth.schemas import JoinInput, LoginInput, RegisterInput, SessionView, UserView
 from rembly.auth.sessions import (
     CSRF_COOKIE,
     SESSION_COOKIE,
@@ -21,7 +21,7 @@ from rembly.auth.sessions import (
     parse_session_cookie,
 )
 from rembly.models.base import utc_now
-from rembly.models.organization import Organization, new_organization
+from rembly.models.organization import Organization, email_domain, new_organization
 from rembly.models.session import AuthSession, LoginAttempt
 from rembly.models.team import Team
 from rembly.models.user import Role, User
@@ -132,12 +132,14 @@ async def consume_login_attempt(organization: Organization, email: str, host: st
 
 @router.post("/login", response_model=SessionView, response_model_by_alias=True)
 async def login(payload: LoginInput, request: Request, response: Response) -> SessionView:
-    organization = await Organization.find_one({"siren": payload.siren, "active": True})
+    email = str(payload.email).casefold()
+    organization = await Organization.find_one(
+        {"domain": email_domain(email), "active": True},
+    )
     if organization is None:
         await verify_without_user(payload.password.get_secret_value())
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
-    email = str(payload.email).casefold()
     host = request.client.host if request.client else "unknown"
     attempts = await consume_login_attempt(organization, email, host)
     if attempts > LOGIN_MAX_ATTEMPTS:
@@ -146,7 +148,7 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
             detail="Too many login attempts",
         )
 
-    user = await User.find_one({"orgId": organization.id, "email": email, "active": True})
+    user = await User.find_one({"orgId": organization.id, "email": email})
     password = payload.password.get_secret_value()
     password_valid = (
         await verify_password(user.password_hash, password)
@@ -155,6 +157,11 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
     )
     if user is None or not password_valid:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    if not user.active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account awaiting administrator approval",
+        )
 
     if password_needs_rehash(user.password_hash):
         await user.set({"passwordHash": await hash_password(password)})
@@ -176,6 +183,7 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
 async def register(payload: RegisterInput, request: Request, response: Response) -> SessionView:
     organization = new_organization(
         siren=payload.siren,
+        domain=payload.domain,
         name=payload.organization_name,
         locale=payload.locale,
     )
@@ -184,7 +192,7 @@ async def register(payload: RegisterInput, request: Request, response: Response)
     except DuplicateKeyError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Organization SIREN already exists",
+            detail="Organization SIREN or domain already exists",
         ) from error
     if organization.id is None:
         raise RuntimeError("persisted organization is required")
@@ -217,6 +225,41 @@ async def register(payload: RegisterInput, request: Request, response: Response)
     cookie, csrf_token = await create_session(organization, user, request.app.state.settings)
     set_session_cookies(request, response, cookie, csrf_token)
     return SessionView(user=user_view(user), csrf_cookie=CSRF_COOKIE)
+
+
+@router.post("/join", status_code=status.HTTP_201_CREATED)
+async def join(payload: JoinInput) -> dict[str, str]:
+    email = str(payload.email).casefold()
+    organization = await Organization.find_one(
+        {"domain": email_domain(email), "active": True},
+    )
+    if organization is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No company found for this email domain",
+        )
+    if organization.id is None:
+        raise RuntimeError("persisted organization is required")
+    if await User.find_one({"orgId": organization.id, "email": email}) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account already exists",
+        )
+    user = User(
+        orgId=organization.id,
+        email=email,
+        passwordHash=await hash_password(payload.password.get_secret_value()),
+        roles=[Role.EMPLOYEE],
+        active=False,
+    )
+    try:
+        await user.insert()
+    except DuplicateKeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account already exists",
+        ) from error
+    return {"status": "pending"}
 
 
 @router.get("/session", response_model=SessionView, response_model_by_alias=True)

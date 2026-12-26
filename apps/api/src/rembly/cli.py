@@ -7,7 +7,13 @@ from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.passwords import hash_password
 from rembly.database import create_mongo_client, init_database
-from rembly.models.organization import Organization, new_organization, validate_siren
+from rembly.models.organization import (
+    Organization,
+    email_domain,
+    new_organization,
+    validate_organization_domain,
+    validate_siren,
+)
 from rembly.models.team import Team
 from rembly.models.user import Role, User
 
@@ -15,6 +21,7 @@ from rembly.models.user import Role, User
 async def seed_company(
     *,
     siren: str,
+    domain: str,
     organization_name: str,
     admin_email: str,
     admin_password: str,
@@ -28,7 +35,7 @@ async def seed_company(
         await init_database(client)
         organization = await Organization.find_one({"siren": siren})
         if organization is None:
-            organization = new_organization(siren=siren, name=organization_name)
+            organization = new_organization(siren=siren, domain=domain, name=organization_name)
             await organization.insert()
         elif organization.name != organization_name:
             raise RuntimeError("organization SIREN already belongs to another company")
@@ -69,6 +76,7 @@ def parse_args() -> argparse.Namespace:
     subcommands = parser.add_subparsers(dest="command", required=True)
     seed = subcommands.add_parser("seed", help="Create the first company and administrator")
     seed.add_argument("--siren", required=True, help="9-digit SIREN of the company")
+    seed.add_argument("--domain", required=True, help="Company email domain, e.g. acme.com")
     seed.add_argument("--organization-name", required=True)
     seed.add_argument("--admin-email", required=True)
     seed.add_argument(
@@ -93,9 +101,16 @@ def main() -> None:
         except ValueError as error:
             raise SystemExit("The SIREN must be a valid 9-digit SIREN.") from error
         try:
+            domain = validate_organization_domain(args.domain)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+        if email_domain(args.admin_email) != domain:
+            raise SystemExit("The administrator email must use the company domain.")
+        try:
             asyncio.run(
                 seed_company(
                     siren=siren,
+                    domain=domain,
                     organization_name=args.organization_name,
                     admin_email=args.admin_email,
                     admin_password=password,

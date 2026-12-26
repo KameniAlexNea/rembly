@@ -25,6 +25,7 @@ class CreateTeamInput(StrictInput):
 class OrganizationView(BaseModel):
     id: str
     siren: str
+    domain: str
     name: str
     locale: str
     active: bool

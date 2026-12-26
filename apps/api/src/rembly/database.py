@@ -12,11 +12,12 @@ from rembly.models import ALL_DOCUMENT_MODELS
 SCHEMA_VALIDATORS: dict[str, dict[str, object]] = {
     "organizations": {
         "bsonType": "object",
-        "required": ["orgId", "schemaVersion", "siren", "name", "active"],
+        "required": ["orgId", "schemaVersion", "siren", "domain", "name", "active"],
         "properties": {
             "orgId": {"bsonType": "objectId"},
             "schemaVersion": {"bsonType": "int", "minimum": 1},
             "siren": {"bsonType": "string", "pattern": "^[0-9]{9}$"},
+            "domain": {"bsonType": "string", "minLength": 3, "maxLength": 253},
             "name": {"bsonType": "string", "minLength": 1},
             "active": {"bsonType": "bool"},
         },

@@ -1,3 +1,4 @@
+from beanie import PydanticObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
 from pymongo.errors import DuplicateKeyError
 
@@ -12,6 +13,7 @@ from rembly.auth.passwords import hash_password
 from rembly.auth.router import user_view
 from rembly.auth.schemas import UserView
 from rembly.models.base import utc_now
+from rembly.models.organization import email_domain
 from rembly.models.team import Team
 from rembly.models.user import User
 
@@ -26,6 +28,7 @@ async def get_organization(context: Authenticated) -> OrganizationView:
     return OrganizationView(
         id=str(organization.id),
         siren=organization.siren,
+        domain=organization.domain,
         name=organization.name,
         locale=organization.locale,
         active=organization.active,
@@ -34,7 +37,7 @@ async def get_organization(context: Authenticated) -> OrganizationView:
 
 @router.get("/admin/users", response_model=list[UserView], response_model_by_alias=True)
 async def list_users(context: Admin) -> list[UserView]:
-    users = await User.find({"orgId": context.organization.id, "active": True}).to_list()
+    users = await User.find({"orgId": context.organization.id}).to_list()
     return [user_view(user) for user in users]
 
 
@@ -46,6 +49,11 @@ async def list_users(context: Admin) -> list[UserView]:
     dependencies=[Depends(require_csrf)],
 )
 async def create_user(payload: CreateUserInput, context: Admin) -> UserView:
+    if email_domain(str(payload.email)) != context.organization.domain:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Email must use the company domain",
+        )
     user = User(
         orgId=context.organization.id,
         email=str(payload.email).casefold(),
@@ -60,6 +68,21 @@ async def create_user(payload: CreateUserInput, context: Admin) -> UserView:
             status_code=status.HTTP_409_CONFLICT,
             detail="Email already exists",
         ) from error
+    return user_view(user)
+
+
+@router.post(
+    "/admin/users/{user_id}/approve",
+    response_model=UserView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def approve_user(user_id: PydanticObjectId, context: Admin) -> UserView:
+    user = await User.find_one({"_id": user_id, "orgId": context.organization.id})
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    await user.set({"active": True, "updatedAt": utc_now()})
+    user.active = True
     return user_view(user)
 
 

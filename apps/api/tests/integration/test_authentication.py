@@ -3,7 +3,7 @@ import pytest
 from pymongo.errors import WriteError
 
 from rembly.auth.passwords import hash_password
-from rembly.models.organization import Organization, new_organization
+from rembly.models.organization import Organization, email_domain, new_organization
 from rembly.models.user import Role, User
 
 
@@ -13,7 +13,11 @@ async def create_company(
     *,
     roles: list[Role] | None = None,
 ) -> tuple[Organization, User]:
-    organization = new_organization(siren=siren, name=f"Company {siren}")
+    organization = new_organization(
+        siren=siren,
+        domain=email_domain(email),
+        name=f"Company {siren}",
+    )
     await organization.insert()
     if organization.id is None:
         raise AssertionError("organization was not inserted")
@@ -29,13 +33,12 @@ async def create_company(
 
 async def login(
     client: httpx.AsyncClient,
-    siren: str,
     email: str,
     password: str = "correct-password-123",
 ) -> httpx.Response:
     return await client.post(
         "/auth/login",
-        json={"siren": siren, "email": email, "password": password},
+        json={"email": email, "password": password},
     )
 
 
@@ -43,7 +46,7 @@ async def login(
 async def test_login_session_csrf_and_logout(auth_client: httpx.AsyncClient) -> None:
     _, user = await create_company("100000009", "admin@acme.example.com")
 
-    response = await login(auth_client, "100000009", str(user.email))
+    response = await login(auth_client, str(user.email))
 
     assert response.status_code == 200
     assert response.json()["user"]["orgId"] == str(user.org_id)
@@ -70,7 +73,7 @@ async def test_login_session_csrf_and_logout(auth_client: httpx.AsyncClient) -> 
 async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> None:
     _, first = await create_company("200000008", "admin@alpha.example.com")
     _, second = await create_company("300000007", "admin@beta.example.com")
-    assert (await login(auth_client, "200000008", str(first.email))).status_code == 200
+    assert (await login(auth_client, str(first.email))).status_code == 200
     csrf_cookie = auth_client.cookies.get("rembly_csrf")
     assert csrf_cookie
 
@@ -102,6 +105,17 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
     assert foreign_team_member.status_code == 422
     assert (await auth_client.get("/admin/teams")).json() == []
 
+    foreign_domain_payload = await auth_client.post(
+        "/admin/users",
+        headers={"X-CSRF-Token": csrf_cookie},
+        json={
+            "email": "outsider@other.example.com",
+            "password": "long-enough-password",
+            "roles": ["employee"],
+        },
+    )
+    assert foreign_domain_payload.status_code == 422
+
     employee = User(
         orgId=first.org_id,
         email="employee@alpha.example.com",
@@ -116,7 +130,6 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
     assert logout_response.status_code == 200
     login_response = await login(
         auth_client,
-        "200000008",
         str(employee.email),
         "employee-password-123",
     )
@@ -129,10 +142,10 @@ async def test_login_is_rate_limited(auth_client: httpx.AsyncClient) -> None:
     _, user = await create_company("400000006", "admin@rate-limit.example.com")
 
     for _ in range(10):
-        response = await login(auth_client, "400000006", str(user.email), "wrong")
+        response = await login(auth_client, str(user.email), "wrong")
         assert response.status_code == 401
 
-    blocked = await login(auth_client, "400000006", str(user.email), "wrong")
+    blocked = await login(auth_client, str(user.email), "wrong")
     assert blocked.status_code == 429
 
 
