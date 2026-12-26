@@ -37,13 +37,14 @@ Then open:
 - API liveness: <http://localhost:8000/livez>
 - API readiness and MongoDB status: <http://localhost:8000/readyz>
 
-Create a company workspace and its first administrator at <http://localhost:3000/en/sign-up>, then sign in at <http://localhost:3000/en/sign-in>.
+Register your company workspace and its first administrator at <http://localhost:3000/en/register-organization>. Users sign in at <http://localhost:3000/en> with their company email address and password; the company is resolved from the email domain. New employees join at <http://localhost:3000/en/join> with their company email and must be approved by a company admin from the dashboard before they can sign in.
 
 Alternatively, bootstrap the first company and administrator with the CLI. It prompts for the password so it does not enter shell history:
 
 ```bash
 docker compose exec api python -m rembly.cli seed \
   --siren 100000009 \
+  --domain example.com \
   --organization-name "Demo Company" \
   --admin-email admin@example.com
 ```
