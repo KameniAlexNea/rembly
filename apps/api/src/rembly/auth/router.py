@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.dependencies import Authenticated, require_csrf
 from rembly.auth.passwords import (
@@ -11,7 +12,7 @@ from rembly.auth.passwords import (
     verify_password,
     verify_without_user,
 )
-from rembly.auth.schemas import LoginInput, SessionView, UserView
+from rembly.auth.schemas import LoginInput, RegisterInput, SessionView, UserView
 from rembly.auth.sessions import (
     CSRF_COOKIE,
     SESSION_COOKIE,
@@ -20,9 +21,10 @@ from rembly.auth.sessions import (
     parse_session_cookie,
 )
 from rembly.models.base import utc_now
-from rembly.models.organization import Organization
+from rembly.models.organization import Organization, new_organization
 from rembly.models.session import AuthSession, LoginAttempt
-from rembly.models.user import User
+from rembly.models.team import Team
+from rembly.models.user import Role, User
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -40,6 +42,35 @@ def user_view(user: User) -> UserView:
         roles=user.roles,
         team_ids=[str(team_id) for team_id in user.team_ids],
         active=user.active,
+    )
+
+
+def set_session_cookies(
+    request: Request,
+    response: Response,
+    cookie: str,
+    csrf_token: str,
+) -> None:
+    settings = request.app.state.settings
+    secure = settings.environment == "production"
+    max_age = settings.session_ttl_hours * 3600
+    response.set_cookie(
+        SESSION_COOKIE,
+        cookie,
+        httponly=True,
+        secure=secure,
+        samesite="strict",
+        path="/",
+        max_age=max_age,
+    )
+    response.set_cookie(
+        CSRF_COOKIE,
+        csrf_token,
+        httponly=False,
+        secure=secure,
+        samesite="strict",
+        path="/",
+        max_age=max_age,
     )
 
 
@@ -132,25 +163,59 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
         {"orgId": organization.id, "attemptKey": attempt_key(organization, email, host)},
     )
     cookie, csrf_token = await create_session(organization, user, request.app.state.settings)
-    secure = request.app.state.settings.environment == "production"
-    response.set_cookie(
-        SESSION_COOKIE,
-        cookie,
-        httponly=True,
-        secure=secure,
-        samesite="strict",
-        path="/",
-        max_age=request.app.state.settings.session_ttl_hours * 3600,
+    set_session_cookies(request, response, cookie, csrf_token)
+    return SessionView(user=user_view(user), csrf_cookie=CSRF_COOKIE)
+
+
+@router.post(
+    "/register",
+    response_model=SessionView,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+)
+async def register(payload: RegisterInput, request: Request, response: Response) -> SessionView:
+    organization = new_organization(
+        slug=payload.organization,
+        name=payload.organization_name,
+        locale=payload.locale,
     )
-    response.set_cookie(
-        CSRF_COOKIE,
-        csrf_token,
-        httponly=False,
-        secure=secure,
-        samesite="strict",
-        path="/",
-        max_age=request.app.state.settings.session_ttl_hours * 3600,
-    )
+    try:
+        await organization.insert()
+    except DuplicateKeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Organization slug already exists",
+        ) from error
+    if organization.id is None:
+        raise RuntimeError("persisted organization is required")
+
+    try:
+        user = User(
+            orgId=organization.id,
+            email=str(payload.email).casefold(),
+            passwordHash=await hash_password(payload.password.get_secret_value()),
+            roles=[Role.ADMIN, Role.EMPLOYEE],
+        )
+        await user.insert()
+        if user.id is None:
+            raise RuntimeError("persisted user is required")
+        team = Team(
+            orgId=organization.id,
+            name="Company",
+            memberIds=[user.id],
+            managerIds=[user.id],
+        )
+        await team.insert()
+        if team.id is None:
+            raise RuntimeError("persisted team is required")
+        await user.set({"teamIds": [team.id]})
+        user.team_ids = [team.id]
+    except Exception:
+        await organization.delete()
+        raise
+
+    cookie, csrf_token = await create_session(organization, user, request.app.state.settings)
+    set_session_cookies(request, response, cookie, csrf_token)
     return SessionView(user=user_view(user), csrf_cookie=CSRF_COOKIE)
 
 

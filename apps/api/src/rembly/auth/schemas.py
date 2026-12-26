@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic.networks import EmailStr
 
@@ -12,6 +14,18 @@ class LoginInput(StrictInput):
     organization: str = Field(min_length=2, max_length=63, pattern=r"^[a-z0-9-]+$")
     email: EmailStr
     password: SecretStr = Field(min_length=1, max_length=1024)
+
+
+class RegisterInput(StrictInput):
+    organization: str = Field(
+        min_length=2,
+        max_length=63,
+        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$",
+    )
+    organization_name: str = Field(alias="organizationName", min_length=1, max_length=120)
+    email: EmailStr
+    password: SecretStr = Field(min_length=12, max_length=1024)
+    locale: Literal["en", "fr"] = "en"
 
 
 class UserView(BaseModel):
