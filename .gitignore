@@ -234,3 +234,5 @@ playwright-report/
 test-results/
 
 images/*.jpeg
+.vscode
+.github/*.md
