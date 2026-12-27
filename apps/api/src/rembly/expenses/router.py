@@ -1,4 +1,6 @@
+import csv
 import datetime
+import io
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -26,6 +28,7 @@ from rembly.expenses.schemas import (
     MileageRateView,
     ReceiptView,
     ReportDetailView,
+    ReportEventView,
     ReportInput,
     ReportSummaryView,
     ReportUpdateInput,
@@ -45,7 +48,8 @@ from rembly.models.expense import Expense, ExpenseStatus
 from rembly.models.mileage import MileageRate
 from rembly.models.organization import Organization
 from rembly.models.receipt import ReceiptFile
-from rembly.models.report import ExpenseReport, ReportStatus
+from rembly.models.report import ExpenseReport, ReportEvent, ReportEventType, ReportStatus
+from rembly.models.team import Team
 from rembly.models.user import Role, User
 from rembly.money import Money, format_amount, parse_amount
 
@@ -118,23 +122,111 @@ def total_of(expenses: list[Expense]) -> str:
     return str(total.quantize(Decimal("0.01")))
 
 
+async def user_emails(
+    org_id: PydanticObjectId,
+    user_ids: set[PydanticObjectId],
+) -> dict[PydanticObjectId, str]:
+    identified = {user_id for user_id in user_ids if user_id is not None}
+    if not identified:
+        return {}
+    users = await User.find({"_id": {"$in": list(identified)}, "orgId": org_id}).to_list()
+    return {user.id: str(user.email) for user in users if user.id is not None}
+
+
+_LEGACY_EVENT_TYPES: dict[str, ReportEventType] = {
+    ReportStatus.APPROVED.value: ReportEventType.APPROVED,
+    ReportStatus.REJECTED.value: ReportEventType.REJECTED,
+    ReportStatus.REIMBURSED.value: ReportEventType.REIMBURSED,
+}
+
+
+def report_events(report: ExpenseReport) -> list[ReportEvent]:
+    """Return the persisted history, rebuilding it for reports created before events existed."""
+    if report.events:
+        return list(report.events)
+    events = [
+        ReportEvent(
+            type=ReportEventType.CREATED,
+            at=report.created_at,
+            actorId=report.owner_id,
+        ),
+    ]
+    if report.submitted_at is not None:
+        events.append(
+            ReportEvent(
+                type=ReportEventType.SUBMITTED,
+                at=report.submitted_at,
+                actorId=report.owner_id,
+            ),
+        )
+    decided_type = _LEGACY_EVENT_TYPES.get(str(report.status))
+    if decided_type is not None and report.decided_at is not None and report.decided_by is not None:
+        note = report.decision_note if decided_type is not ReportEventType.REIMBURSED else ""
+        events.append(
+            ReportEvent(
+                type=decided_type,
+                at=report.decided_at,
+                actorId=report.decided_by,
+                note=note,
+            ),
+        )
+    return events
+
+
+def report_events_payload(report: ExpenseReport, event: ReportEvent) -> list[dict[str, object]]:
+    events = [*report_events(report), event]
+    return [item.model_dump(by_alias=True) for item in events]
+
+
+def report_emails_needed(reports: list[ExpenseReport]) -> set[PydanticObjectId]:
+    ids: set[PydanticObjectId] = set()
+    for report in reports:
+        ids.add(report.owner_id)
+        if report.validator_id is not None:
+            ids.add(report.validator_id)
+        if report.decided_by is not None:
+            ids.add(report.decided_by)
+        for event in report_events(report):
+            if event.actor_id is not None:
+                ids.add(event.actor_id)
+    return ids
+
+
 def report_summary(
     report: ExpenseReport,
     expenses: list[Expense],
-    owner_email: str | None = None,
+    emails: dict[PydanticObjectId, str] | None = None,
 ) -> ReportSummaryView:
     if report.id is None:
         raise RuntimeError("persisted report is required")
+    email_map = emails or {}
     return ReportSummaryView(
         id=str(report.id),
         title=report.title,
+        description=report.description,
         period_start=report.period_start,
         period_end=report.period_end,
         status=str(report.status),
         expense_count=len(expenses),
         total=total_of(expenses),
-        owner_email=owner_email,
+        owner_email=email_map.get(report.owner_id),
+        validator_email=email_map.get(report.validator_id)
+        if report.validator_id is not None
+        else None,
+        decided_at=report.decided_at,
+        decided_by_email=email_map.get(report.decided_by)
+        if report.decided_by is not None
+        else None,
         decision_note=report.decision_note,
+        events=[
+            ReportEventView(
+                type=str(event.type),
+                at=event.at,
+                actor_email=email_map.get(event.actor_id) if event.actor_id is not None else None,
+                note=event.note,
+            )
+            for event in report_events(report)
+        ],
     )
 
 
@@ -161,8 +253,9 @@ async def report_detail(report: ExpenseReport) -> ReportDetailView:
         raise RuntimeError("persisted organization is required")
     expenses = await Expense.find({"orgId": report.org_id, "reportId": report.id}).to_list()
     names = await category_names(report.org_id)
+    emails = await user_emails(report.org_id, report_emails_needed([report]))
     ordered = sorted(expenses, key=lambda expense: expense.spent_on)
-    summary = report_summary(report, ordered)
+    summary = report_summary(report, ordered, emails)
     return ReportDetailView(
         **summary.model_dump(),
         expenses=[expense_view(expense, names.get(expense.category_id, "")) for expense in ordered],
@@ -997,6 +1090,22 @@ async def delete_expense(expense_id: PydanticObjectId, context: Authenticated) -
     await expense.delete()
 
 
+def ordered_report_summaries(
+    reports: list[ExpenseReport],
+    groups: dict[PydanticObjectId, list[Expense]],
+    emails: dict[PydanticObjectId, str],
+) -> list[ReportSummaryView]:
+    ordered = sorted(reports, key=lambda report: report.created_at, reverse=True)
+    return [
+        report_summary(
+            report,
+            groups.get(report.id, []) if report.id is not None else [],
+            emails,
+        )
+        for report in ordered
+    ]
+
+
 @router.get("/reports", response_model=list[ReportSummaryView], response_model_by_alias=True)
 async def list_reports(context: Authenticated) -> list[ReportSummaryView]:
     org_id = require_org_id(context)
@@ -1004,11 +1113,8 @@ async def list_reports(context: Authenticated) -> list[ReportSummaryView]:
         {"orgId": org_id, "ownerId": context.user.id},
     ).to_list()
     groups = await grouped_expenses(org_id, [report.id for report in reports if report.id])
-    ordered = sorted(reports, key=lambda report: report.created_at, reverse=True)
-    return [
-        report_summary(report, groups.get(report.id, []) if report.id is not None else [])
-        for report in ordered
-    ]
+    emails = await user_emails(org_id, report_emails_needed(reports))
+    return ordered_report_summaries(reports, groups, emails)
 
 
 @router.post(
@@ -1019,15 +1125,76 @@ async def list_reports(context: Authenticated) -> list[ReportSummaryView]:
     dependencies=[Depends(require_csrf)],
 )
 async def create_report(payload: ReportInput, context: Authenticated) -> ReportDetailView:
+    now = utc_now()
     report = ExpenseReport(
         orgId=require_org_id(context),
         ownerId=context.user.id,
         title=payload.title,
+        description=payload.description,
         period_start=payload.period_start,
         period_end=payload.period_end,
+        created_at=now,
+        updated_at=now,
+        events=[
+            ReportEvent(type=ReportEventType.CREATED, at=now, actorId=context.user.id),
+        ],
     )
     await report.insert()
     return await report_detail(report)
+
+
+def reports_csv(reports: list[ReportSummaryView]) -> Response:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "id",
+            "title",
+            "employee",
+            "status",
+            "periodStart",
+            "periodEnd",
+            "expenses",
+            "total",
+            "validator",
+            "submittedAt",
+            "decidedAt",
+            "decidedBy",
+            "decisionNote",
+        ],
+    )
+    for report in reports:
+        submitted_at = next(
+            (event.at for event in report.events if event.type == ReportEventType.SUBMITTED.value),
+            None,
+        )
+        writer.writerow(
+            [
+                report.id,
+                report.title,
+                report.owner_email or "",
+                report.status,
+                report.period_start.isoformat() if report.period_start else "",
+                report.period_end.isoformat() if report.period_end else "",
+                report.expense_count,
+                report.total,
+                report.validator_email or "",
+                submitted_at.isoformat() if submitted_at else "",
+                report.decided_at.isoformat() if report.decided_at else "",
+                report.decided_by_email or "",
+                report.decision_note,
+            ],
+        )
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="rembly-reports.csv"'},
+    )
+
+
+@router.get("/reports/export")
+async def export_reports(context: Authenticated) -> Response:
+    return reports_csv(await list_reports(context))
 
 
 @router.get("/reports/{report_id}", response_model=ReportDetailView, response_model_by_alias=True)
@@ -1059,6 +1226,8 @@ async def update_report(
     updates: dict[str, object] = {"periodStart": period_start, "periodEnd": period_end}
     if payload.title is not None:
         updates["title"] = payload.title
+    if payload.description is not None:
+        updates["description"] = payload.description
     updates["updatedAt"] = utc_now()
     await report.set(updates)
     refreshed = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
@@ -1116,6 +1285,30 @@ async def detach_expense(
     return await report_detail(report)
 
 
+async def pick_validator(
+    org_id: PydanticObjectId,
+    owner_id: PydanticObjectId,
+) -> PydanticObjectId | None:
+    """Prefer a reviewer from the owner's teams, then any active reviewer of the company."""
+    reviewers = await User.find(
+        {
+            "orgId": org_id,
+            "roles": Role.REVIEWER.value,
+            "active": True,
+            "_id": {"$ne": owner_id},
+        },
+    ).to_list()
+    if not reviewers:
+        return None
+    teams = await Team.find({"orgId": org_id, "memberIds": owner_id}).to_list()
+    teammate_ids = {member_id for team in teams for member_id in team.member_ids} - {owner_id}
+    preferred = next(
+        (reviewer for reviewer in reviewers if reviewer.id in teammate_ids),
+        reviewers[0],
+    )
+    return preferred.id
+
+
 @router.post(
     "/reports/{report_id}/submit",
     response_model=ReportDetailView,
@@ -1132,7 +1325,21 @@ async def submit_report(report_id: PydanticObjectId, context: Authenticated) -> 
             detail="Add at least one expense before submitting",
         )
     now = utc_now()
-    await report.set({"status": ReportStatus.SUBMITTED.value, "submittedAt": now, "updatedAt": now})
+    validator_id = await pick_validator(org_id, report.owner_id)
+    submitted_event = ReportEvent(
+        type=ReportEventType.SUBMITTED,
+        at=now,
+        actorId=context.user.id,
+    )
+    await report.set(
+        {
+            "status": ReportStatus.SUBMITTED.value,
+            "submittedAt": now,
+            "validatorId": validator_id,
+            "events": report_events_payload(report, submitted_event),
+            "updatedAt": now,
+        },
+    )
     await Expense.find({"orgId": org_id, "reportId": report.id}).update(
         {"$set": {"status": ExpenseStatus.SUBMITTED.value, "submittedAt": now, "updatedAt": now}},
     )
@@ -1142,10 +1349,9 @@ async def submit_report(report_id: PydanticObjectId, context: Authenticated) -> 
     return await report_detail(refreshed)
 
 
-@router.get("/admin/reports", response_model=list[ReportSummaryView], response_model_by_alias=True)
-async def admin_list_reports(
+async def admin_reports(
     context: Reviewer,
-    report_status: Annotated[ReportStatus | None, Query(alias="status")] = None,
+    report_status: ReportStatus | None = None,
 ) -> list[ReportSummaryView]:
     org_id = require_org_id(context)
     query: dict[str, object] = {"orgId": org_id}
@@ -1153,18 +1359,24 @@ async def admin_list_reports(
         query["status"] = report_status.value
     reports = await ExpenseReport.find(query).to_list()
     groups = await grouped_expenses(org_id, [report.id for report in reports if report.id])
-    owner_ids = {report.owner_id for report in reports}
-    owners = await User.find({"_id": {"$in": list(owner_ids)}, "orgId": org_id}).to_list()
-    emails = {owner.id: str(owner.email) for owner in owners if owner.id is not None}
-    ordered = sorted(reports, key=lambda report: report.created_at, reverse=True)
-    return [
-        report_summary(
-            report,
-            groups.get(report.id, []) if report.id is not None else [],
-            emails.get(report.owner_id),
-        )
-        for report in ordered
-    ]
+    emails = await user_emails(org_id, report_emails_needed(reports))
+    return ordered_report_summaries(reports, groups, emails)
+
+
+@router.get("/admin/reports", response_model=list[ReportSummaryView], response_model_by_alias=True)
+async def admin_list_reports(
+    context: Reviewer,
+    report_status: Annotated[ReportStatus | None, Query(alias="status")] = None,
+) -> list[ReportSummaryView]:
+    return await admin_reports(context, report_status)
+
+
+@router.get("/admin/reports/export")
+async def admin_export_reports(
+    context: Reviewer,
+    report_status: Annotated[ReportStatus | None, Query(alias="status")] = None,
+) -> Response:
+    return reports_csv(await admin_reports(context, report_status))
 
 
 async def find_admin_report(
@@ -1195,13 +1407,30 @@ async def decide_report(
 ) -> ReportDetailView:
     org_id = require_org_id(context)
     report = await find_admin_report(report_id, context, expected)
+    if (
+        expected is ReportStatus.SUBMITTED
+        and report.validator_id is not None
+        and Role.ADMIN not in context.user.roles
+        and context.user.id != report.validator_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Report is assigned to another validator",
+        )
     now = utc_now()
+    decision_event = ReportEvent(
+        type=ReportEventType(target.value),
+        at=now,
+        actorId=context.user.id,
+        note=note if target is not ReportStatus.REIMBURSED else "",
+    )
     await report.set(
         {
             "status": target.value,
             "decidedAt": now,
             "decidedBy": context.user.id,
             "decisionNote": note,
+            "events": report_events_payload(report, decision_event),
             "updatedAt": now,
         },
     )

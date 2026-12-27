@@ -195,12 +195,15 @@ SCHEMA_VALIDATORS: dict[str, dict[str, object]] = {
             "schemaVersion": {"bsonType": "int", "minimum": 1},
             "ownerId": {"bsonType": "objectId"},
             "title": {"bsonType": "string", "minLength": 1},
+            "description": {"bsonType": "string"},
             "periodStart": {"bsonType": ["date", "null"]},
             "periodEnd": {"bsonType": ["date", "null"]},
             "status": {
                 "enum": ["draft", "submitted", "approved", "rejected", "reimbursed"],
             },
+            "validatorId": {"bsonType": ["objectId", "null"]},
             "decisionNote": {"bsonType": "string"},
+            "events": {"bsonType": "array"},
         },
     },
 }

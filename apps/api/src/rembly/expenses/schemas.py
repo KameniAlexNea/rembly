@@ -165,6 +165,7 @@ class ExpenseView(BaseModel):
 
 class ReportInput(StrictInput):
     title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=1000)
     period_start: datetime.date | None = Field(default=None, alias="periodStart")
     period_end: datetime.date | None = Field(default=None, alias="periodEnd")
 
@@ -181,6 +182,7 @@ class ReportInput(StrictInput):
 
 class ReportUpdateInput(StrictInput):
     title: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
     period_start: datetime.date | None = Field(default=None, alias="periodStart")
     period_end: datetime.date | None = Field(default=None, alias="periodEnd")
 
@@ -189,16 +191,28 @@ class DecisionInput(StrictInput):
     note: str = Field(default="", max_length=1000)
 
 
+class ReportEventView(BaseModel):
+    type: str
+    at: datetime.datetime
+    actor_email: str | None = Field(serialization_alias="actorEmail", default=None)
+    note: str = ""
+
+
 class ReportSummaryView(BaseModel):
     id: str
     title: str
+    description: str = ""
     period_start: datetime.date | None = Field(serialization_alias="periodStart", default=None)
     period_end: datetime.date | None = Field(serialization_alias="periodEnd", default=None)
     status: str
     expense_count: int = Field(serialization_alias="expenseCount")
     total: str
     owner_email: str | None = Field(serialization_alias="ownerEmail", default=None)
+    validator_email: str | None = Field(serialization_alias="validatorEmail", default=None)
+    decided_at: datetime.datetime | None = Field(serialization_alias="decidedAt", default=None)
+    decided_by_email: str | None = Field(serialization_alias="decidedByEmail", default=None)
     decision_note: str = Field(serialization_alias="decisionNote", default="")
+    events: list[ReportEventView] = Field(default_factory=list)
 
 
 class ReportDetailView(ReportSummaryView):
