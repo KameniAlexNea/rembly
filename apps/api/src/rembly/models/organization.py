@@ -116,6 +116,10 @@ class Organization(TenantDocument):
     domain: str = Field(min_length=3, max_length=253)
     name: str = Field(min_length=1, max_length=120)
     locale: str = Field(default="en", pattern=r"^(en|fr)$")
+    country: str = Field(default="FR", pattern=r"^[A-Z]{2}$")
+    default_currency: str = Field(default="EUR", alias="defaultCurrency", pattern=r"^[A-Z]{3}$")
+    allow_foreign_currency: bool = Field(default=True, alias="allowForeignCurrency")
+    allow_international_expenses: bool = Field(default=True, alias="allowInternationalExpenses")
     active: bool = True
 
     @field_validator("siren", mode="before")

@@ -1,5 +1,7 @@
+from rembly.models.budget import BudgetRequest, BudgetStatus
 from rembly.models.category import Category
 from rembly.models.expense import Expense, ExpenseStatus
+from rembly.models.mileage import MileageRate
 from rembly.models.organization import Organization
 from rembly.models.receipt import ReceiptFile
 from rembly.models.report import ExpenseReport, ReportStatus
@@ -16,13 +18,18 @@ ALL_DOCUMENT_MODELS = [
     Category,
     Expense,
     ExpenseReport,
+    MileageRate,
+    BudgetRequest,
     ReceiptFile,
 ]
 
 __all__ = [
     "ALL_DOCUMENT_MODELS",
     "AuthSession",
+    "BudgetRequest",
+    "BudgetStatus",
     "Category",
+    "MileageRate",
     "Expense",
     "ExpenseReport",
     "ExpenseStatus",

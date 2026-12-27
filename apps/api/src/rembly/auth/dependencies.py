@@ -67,3 +67,4 @@ async def require_csrf(request: Request) -> None:
 
 Authenticated = Annotated[AuthContext, Depends(get_auth_context)]
 Admin = Annotated[AuthContext, Depends(require_roles(Role.ADMIN))]
+Reviewer = Annotated[AuthContext, Depends(require_roles(Role.ADMIN, Role.REVIEWER))]

@@ -60,6 +60,23 @@ class UserView(BaseModel):
     email: EmailStr
     roles: list[Role]
     team_ids: list[str] = Field(serialization_alias="teamIds")
+    spending_limit: str | None = Field(serialization_alias="spendingLimit", default=None)
+    spending_period_days: int | None = Field(
+        serialization_alias="spendingPeriodDays",
+        default=None,
+    )
+    allowed_category_ids: list[str] | None = Field(
+        serialization_alias="allowedCategoryIds",
+        default=None,
+    )
+    allow_foreign_currency: bool | None = Field(
+        serialization_alias="allowForeignCurrency",
+        default=None,
+    )
+    allow_international_expenses: bool | None = Field(
+        serialization_alias="allowInternationalExpenses",
+        default=None,
+    )
     active: bool
 
 

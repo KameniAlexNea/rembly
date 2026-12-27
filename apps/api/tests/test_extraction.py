@@ -7,7 +7,7 @@ from pydantic import MongoDsn
 
 from rembly.config import Settings
 from rembly.expenses import extraction
-from rembly.expenses.extraction import CategorySpec, extract_expense
+from rembly.expenses.extraction import CategorySpec, ExtractionPolicy, extract_expense
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 CATEGORIES = [
@@ -56,6 +56,7 @@ async def test_extraction_uses_llm_with_admin_categories(monkeypatch: pytest.Mon
                 "date": "2026-12-20",
                 "amount": "18.2",
                 "currency": "eur",
+                "country": "fr",
                 "categoryId": "cat-meals",
                 "description": "Lunch with a client",
             }
@@ -77,6 +78,7 @@ async def test_extraction_uses_llm_with_admin_categories(monkeypatch: pytest.Mon
     assert result.amount == "18.20"
     assert result.currency == "EUR"
     assert result.category_id == "cat-meals"
+    assert result.country == "FR"
     assert result.warnings == []
     assert captured["model"] == "groq/llama-test"
     assert captured["api_key"] == "test-key"
@@ -84,6 +86,8 @@ async def test_extraction_uses_llm_with_admin_categories(monkeypatch: pytest.Mon
     prompt = user_content[0]["text"]
     assert "cat-meals" in prompt
     assert "Restaurants and business lunches" in prompt
+    assert "Company country: FR" in prompt
+    assert "Company default currency: EUR" in prompt
     assert any(part.get("type") == "image_url" for part in user_content)
 
 
@@ -178,3 +182,62 @@ async def test_extraction_sends_pdf_document_directly(monkeypatch: pytest.Monkey
     assert len(file_parts) == 1
     assert file_parts[0]["file"]["file_data"].startswith("data:application/pdf;base64,")
     assert "Extracted receipt text" not in user_content[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_extraction_flags_policy_violations(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        return fake_response(
+            {
+                "title": "Flight to New York",
+                "date": "2026-12-20",
+                "amount": "320.00",
+                "currency": "USD",
+                "country": "US",
+                "categoryId": "cat-transport",
+                "description": "Flight",
+            }
+        )
+
+    monkeypatch.setattr(extraction, "acompletion", fake_acompletion)
+    settings = make_settings(LLM_MODEL="openai/gpt-4o-mini", LLM_API_KEY="test-key")
+    policy = ExtractionPolicy(
+        default_currency="EUR",
+        country="FR",
+        allow_foreign_currency=False,
+        allow_international_expenses=False,
+    )
+
+    result = await extract_expense(
+        settings=settings,
+        filename="flight.png",
+        content_type="image/png",
+        data=PNG_BYTES,
+        categories=CATEGORIES,
+        policy=policy,
+    )
+
+    assert result.currency == "USD"
+    assert result.country == "US"
+    assert "currency_not_allowed" in result.warnings
+    assert "country_not_allowed" in result.warnings
+
+
+@pytest.mark.asyncio
+async def test_extraction_fallback_uses_policy_default_currency() -> None:
+    settings = make_settings()
+    policy = ExtractionPolicy(default_currency="CHF", country="CH")
+
+    result = await extract_expense(
+        settings=settings,
+        filename="meals-lunch.png",
+        content_type="image/png",
+        data=PNG_BYTES,
+        categories=CATEGORIES,
+        policy=policy,
+    )
+
+    assert result.engine == "fallback"
+    assert result.currency == "CHF"
+    assert result.country is None
+    assert "llm_not_configured" in result.warnings

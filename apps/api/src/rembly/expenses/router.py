@@ -1,4 +1,6 @@
+import datetime
 from collections import defaultdict
+from datetime import timedelta
 from decimal import Decimal
 from typing import Annotated
 
@@ -7,9 +9,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
-from rembly.auth.dependencies import Admin, Authenticated, require_csrf
+from rembly.auth.dependencies import Admin, Authenticated, Reviewer, require_csrf
 from rembly.database import get_mongo
-from rembly.expenses.extraction import CategorySpec, extract_expense
+from rembly.expenses.extraction import CategorySpec, ExtractionPolicy, extract_expense
 from rembly.expenses.schemas import (
     CategoryInput,
     CategoryUpdateInput,
@@ -19,6 +21,9 @@ from rembly.expenses.schemas import (
     ExpenseUpdateInput,
     ExpenseView,
     ExtractionView,
+    MileageRateInput,
+    MileageRateUpdateInput,
+    MileageRateView,
     ReceiptView,
     ReportDetailView,
     ReportInput,
@@ -34,12 +39,15 @@ from rembly.expenses.storage import (
     store_receipt,
 )
 from rembly.models.base import utc_now
+from rembly.models.budget import BudgetRequest, BudgetStatus
 from rembly.models.category import Category
 from rembly.models.expense import Expense, ExpenseStatus
+from rembly.models.mileage import MileageRate
+from rembly.models.organization import Organization
 from rembly.models.receipt import ReceiptFile
 from rembly.models.report import ExpenseReport, ReportStatus
 from rembly.models.user import Role, User
-from rembly.money import format_amount, parse_amount
+from rembly.money import Money, format_amount, parse_amount
 
 router = APIRouter(tags=["expenses"])
 
@@ -48,6 +56,12 @@ def require_org_id(context: Authenticated) -> PydanticObjectId:
     if context.organization.id is None:
         raise RuntimeError("persisted organization is required")
     return context.organization.id
+
+
+def require_user_id(context: Authenticated) -> PydanticObjectId:
+    if context.user.id is None:
+        raise RuntimeError("persisted user is required")
+    return context.user.id
 
 
 def category_view(category: Category) -> CategoryView:
@@ -59,6 +73,10 @@ def category_view(category: Category) -> CategoryView:
         description=category.description,
         requires_receipt=category.requires_receipt,
         max_amount=format_amount(category.max_amount) if category.max_amount is not None else None,
+        period_max_amount=format_amount(category.period_max_amount)
+        if category.period_max_amount is not None
+        else None,
+        period_days=category.period_days,
         active=category.active,
     )
 
@@ -75,9 +93,18 @@ def expense_view(expense: Expense, category_name: str) -> ExpenseView:
         amount=format_amount(expense.amount),
         currency=expense.currency,
         description=expense.description,
+        country=expense.country,
         status=str(expense.status),
         report_id=str(expense.report_id) if expense.report_id is not None else None,
         receipt_id=str(expense.receipt_id) if expense.receipt_id is not None else None,
+        budget_id=str(expense.budget_id) if expense.budget_id is not None else None,
+        mileage_rate_id=str(expense.mileage_rate_id)
+        if expense.mileage_rate_id is not None
+        else None,
+        mileage_rate=format_amount(expense.mileage_rate)
+        if expense.mileage_rate is not None
+        else None,
+        distance_km=format_amount(expense.distance_km) if expense.distance_km is not None else None,
     )
 
 
@@ -138,9 +165,7 @@ async def report_detail(report: ExpenseReport) -> ReportDetailView:
     summary = report_summary(report, ordered)
     return ReportDetailView(
         **summary.model_dump(),
-        expenses=[
-            expense_view(expense, names.get(expense.category_id, "")) for expense in ordered
-        ],
+        expenses=[expense_view(expense, names.get(expense.category_id, "")) for expense in ordered],
     )
 
 
@@ -155,8 +180,8 @@ async def find_owned_report(
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
     is_owner = report.owner_id == context.user.id
-    is_admin = Role.ADMIN in context.user.roles
-    if not is_owner and not (allow_admin and is_admin):
+    is_reviewer = Role.ADMIN in context.user.roles or Role.REVIEWER in context.user.roles
+    if not is_owner and not (allow_admin and is_reviewer):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
     return report
 
@@ -221,6 +246,165 @@ def category_specs(categories: list[Category]) -> list[CategorySpec]:
     return specs
 
 
+def resolved_allow_foreign(organization: Organization, user: User) -> bool:
+    if user.allow_foreign_currency is not None:
+        return bool(user.allow_foreign_currency)
+    return organization.allow_foreign_currency
+
+
+def resolved_allow_international(organization: Organization, user: User) -> bool:
+    if user.allow_international_expenses is not None:
+        return bool(user.allow_international_expenses)
+    return organization.allow_international_expenses
+
+
+def enforce_policy(
+    organization: Organization,
+    user: User,
+    currency: str,
+    country: str | None,
+) -> None:
+    if not resolved_allow_foreign(organization, user) and currency != organization.default_currency:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Foreign currency is not allowed; use {organization.default_currency}",
+        )
+    if (
+        country is not None
+        and not resolved_allow_international(organization, user)
+        and country != organization.country
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Expenses outside {organization.country} are not allowed",
+        )
+
+
+async def owner_expenses(
+    org_id: PydanticObjectId,
+    owner_id: PydanticObjectId,
+    *,
+    exclude_id: PydanticObjectId | None = None,
+) -> list[Expense]:
+    expenses = await Expense.find({"orgId": org_id, "ownerId": owner_id}).to_list()
+    return [
+        expense
+        for expense in expenses
+        if expense.status != ExpenseStatus.REJECTED
+        and (exclude_id is None or expense.id != exclude_id)
+    ]
+
+
+def _sum_amount(expenses: list[Expense]) -> Decimal:
+    return sum((expense.amount.to_decimal() for expense in expenses), Decimal("0"))
+
+
+async def enforce_spending_limits(
+    *,
+    organization: Organization,
+    user: User,
+    category: Category,
+    amount: Decimal,
+    spent_on: datetime.date,
+    exclude_id: PydanticObjectId | None = None,
+) -> None:
+    if organization.id is None or user.id is None:
+        raise RuntimeError("persisted records are required")
+    allowed = user.allowed_category_ids
+    if allowed and category.id not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Category not allowed by your spending policy",
+        )
+    if category.max_amount is not None and amount > category.max_amount.to_decimal():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Amount exceeds the category limit of {format_amount(category.max_amount)}",
+        )
+    expenses = await owner_expenses(organization.id, user.id, exclude_id=exclude_id)
+    if category.period_max_amount is not None and category.period_days is not None:
+        window_start = spent_on - timedelta(days=category.period_days)
+        in_window = [
+            expense
+            for expense in expenses
+            if expense.category_id == category.id and expense.spent_on >= window_start
+        ]
+        if _sum_amount(in_window) + amount > category.period_max_amount.to_decimal():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Category limit exceeded for the last {category.period_days} days "
+                    f"({format_amount(category.period_max_amount)})"
+                ),
+            )
+    if user.spending_limit is not None and user.spending_period_days is not None:
+        window_start = spent_on - timedelta(days=user.spending_period_days)
+        in_window = [expense for expense in expenses if expense.spent_on >= window_start]
+        if _sum_amount(in_window) + amount > user.spending_limit.to_decimal():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"Spending limit exceeded for the last {user.spending_period_days} days "
+                    f"({format_amount(user.spending_limit)})"
+                ),
+            )
+
+
+async def ensure_budget_room(
+    budget: BudgetRequest,
+    *,
+    org_id: PydanticObjectId,
+    owner_id: PydanticObjectId,
+    amount: Decimal,
+    exclude_id: PydanticObjectId | None = None,
+) -> None:
+    expenses = await owner_expenses(org_id, owner_id, exclude_id=exclude_id)
+    linked = [
+        expense for expense in expenses if budget.id is not None and expense.budget_id == budget.id
+    ]
+    if _sum_amount(linked) + amount > budget.amount.to_decimal():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Budget limit exceeded",
+        )
+
+
+def mileage_amount(distance: Decimal, rate: Decimal) -> Money:
+    return Money((distance * rate).quantize(Decimal("0.01")))
+
+
+async def resolve_mileage(
+    payload_rate_id: PydanticObjectId,
+    distance_value: str,
+    org_id: PydanticObjectId,
+) -> tuple[MileageRate, Money, Money]:
+    rate = await MileageRate.find_one(
+        {"_id": payload_rate_id, "orgId": org_id, "active": True},
+    )
+    if rate is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid mileage rate",
+        )
+    distance = parse_amount(distance_value)
+    if distance.to_decimal() <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Distance must be positive",
+        )
+    amount = mileage_amount(distance.to_decimal(), rate.rate_per_km.to_decimal())
+    return rate, distance, amount
+
+
+def extraction_policy(organization: Organization) -> ExtractionPolicy:
+    return ExtractionPolicy(
+        default_currency=organization.default_currency,
+        country=organization.country,
+        allow_foreign_currency=organization.allow_foreign_currency,
+        allow_international_expenses=organization.allow_international_expenses,
+    )
+
+
 async def require_receipt(
     receipt_id: PydanticObjectId,
     context: Authenticated,
@@ -262,6 +446,10 @@ async def create_category(payload: CategoryInput, context: Admin) -> CategoryVie
         description=payload.description,
         requires_receipt=payload.requires_receipt,
         max_amount=parse_amount(payload.max_amount) if payload.max_amount is not None else None,
+        periodMaxAmount=parse_amount(payload.period_max_amount)
+        if payload.period_max_amount is not None
+        else None,
+        periodDays=payload.period_days,
     )
     try:
         await category.insert()
@@ -295,8 +483,42 @@ async def update_category(
         updates["description"] = payload.description
     if payload.requires_receipt is not None:
         updates["requiresReceipt"] = payload.requires_receipt
-    if payload.max_amount is not None:
-        updates["maxAmount"] = parse_amount(payload.max_amount)
+    if "max_amount" in payload.model_fields_set:
+        updates["maxAmount"] = (
+            parse_amount(payload.max_amount) if payload.max_amount is not None else None
+        )
+    period_changed = (
+        "period_max_amount" in payload.model_fields_set or "period_days" in payload.model_fields_set
+    )
+    if "period_max_amount" in payload.model_fields_set:
+        updates["periodMaxAmount"] = (
+            parse_amount(payload.period_max_amount)
+            if payload.period_max_amount is not None
+            else None
+        )
+    if "period_days" in payload.model_fields_set:
+        updates["periodDays"] = payload.period_days
+    if period_changed:
+        effective_max = (
+            parse_amount(payload.period_max_amount)
+            if "period_max_amount" in payload.model_fields_set
+            and payload.period_max_amount is not None
+            else (
+                category.period_max_amount
+                if "period_max_amount" not in payload.model_fields_set
+                else None
+            )
+        )
+        effective_days = (
+            payload.period_days
+            if "period_days" in payload.model_fields_set
+            else category.period_days
+        )
+        if (effective_max is None) != (effective_days is None):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Set both periodMaxAmount and periodDays",
+            )
     if payload.active is not None:
         updates["active"] = payload.active
     try:
@@ -407,6 +629,7 @@ async def extract_receipt(
         content_type=receipt.content_type,
         data=data,
         categories=category_specs(categories),
+        policy=extraction_policy(context.organization),
     )
     await receipt.set(
         {
@@ -418,6 +641,7 @@ async def extract_receipt(
                 "currency": extraction.currency,
                 "categoryId": extraction.category_id,
                 "description": extraction.description,
+                "country": extraction.country,
                 "warnings": extraction.warnings,
             },
             "updatedAt": utc_now(),
@@ -432,8 +656,87 @@ async def extract_receipt(
         currency=extraction.currency,
         category_id=extraction.category_id,
         description=extraction.description,
+        country=extraction.country,
         warnings=extraction.warnings,
     )
+
+
+def mileage_rate_view(rate: MileageRate) -> MileageRateView:
+    if rate.id is None:
+        raise RuntimeError("persisted mileage rate is required")
+    return MileageRateView(
+        id=str(rate.id),
+        name=rate.name,
+        rate_per_km=format_amount(rate.rate_per_km),
+        active=rate.active,
+    )
+
+
+@router.get("/mileage-rates", response_model=list[MileageRateView], response_model_by_alias=True)
+async def list_mileage_rates(context: Authenticated) -> list[MileageRateView]:
+    org_id = require_org_id(context)
+    rates = await MileageRate.find({"orgId": org_id, "active": True}).to_list()
+    ordered = sorted(rates, key=lambda rate: rate.name.casefold())
+    return [mileage_rate_view(rate) for rate in ordered]
+
+
+@router.post(
+    "/admin/mileage-rates",
+    response_model=MileageRateView,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_mileage_rate(payload: MileageRateInput, context: Admin) -> MileageRateView:
+    rate = MileageRate(
+        orgId=require_org_id(context),
+        name=payload.name,
+        ratePerKm=parse_amount(payload.rate_per_km),
+        active=payload.active,
+    )
+    try:
+        await rate.insert()
+    except DuplicateKeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Mileage rate already exists",
+        ) from error
+    return mileage_rate_view(rate)
+
+
+@router.patch(
+    "/admin/mileage-rates/{rate_id}",
+    response_model=MileageRateView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_mileage_rate(
+    rate_id: PydanticObjectId,
+    payload: MileageRateUpdateInput,
+    context: Admin,
+) -> MileageRateView:
+    org_id = require_org_id(context)
+    rate = await MileageRate.find_one({"_id": rate_id, "orgId": org_id})
+    if rate is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mileage rate not found")
+    updates: dict[str, object] = {"updatedAt": utc_now()}
+    if payload.name is not None:
+        updates["name"] = payload.name
+    if payload.rate_per_km is not None:
+        updates["ratePerKm"] = parse_amount(payload.rate_per_km)
+    if payload.active is not None:
+        updates["active"] = payload.active
+    try:
+        await rate.set(updates)
+    except DuplicateKeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Mileage rate already exists",
+        ) from error
+    refreshed = await MileageRate.find_one({"_id": rate_id, "orgId": org_id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Mileage rate not found")
+    return mileage_rate_view(refreshed)
 
 
 @router.get("/expenses", response_model=list[ExpenseView], response_model_by_alias=True)
@@ -477,17 +780,71 @@ async def create_expense(payload: ExpenseInput, context: Authenticated) -> Expen
             )
     if payload.receipt_id is not None:
         await require_receipt(payload.receipt_id, context)
+    mileage_rate: MileageRate | None = None
+    distance: Money | None = None
+    amount: Money
+    currency = payload.currency
+    if payload.mileage is not None:
+        mileage_rate, distance, computed = await resolve_mileage(
+            payload.mileage.rate_id,
+            payload.mileage.distance_km,
+            org_id,
+        )
+        amount = computed
+        currency = context.organization.default_currency
+    else:
+        if payload.amount is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Amount is required",
+            )
+        amount = parse_amount(payload.amount)
+    enforce_policy(context.organization, context.user, currency, payload.country)
+    budget: BudgetRequest | None = None
+    if payload.budget_id is not None:
+        budget = await BudgetRequest.find_one(
+            {"_id": payload.budget_id, "orgId": org_id, "ownerId": context.user.id},
+        )
+        if budget is None or budget.status != BudgetStatus.APPROVED:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid budget",
+            )
+        if budget.currency != currency:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Budget currency does not match the expense currency",
+            )
+    await enforce_spending_limits(
+        organization=context.organization,
+        user=context.user,
+        category=category,
+        amount=amount.to_decimal(),
+        spent_on=payload.date,
+    )
+    if budget is not None:
+        await ensure_budget_room(
+            budget,
+            org_id=org_id,
+            owner_id=require_user_id(context),
+            amount=amount.to_decimal(),
+        )
     expense = Expense(
         orgId=org_id,
         ownerId=context.user.id,
         reportId=payload.report_id,
         receiptId=payload.receipt_id,
+        budgetId=payload.budget_id,
+        mileageRateId=mileage_rate.id if mileage_rate is not None else None,
+        mileageRate=mileage_rate.rate_per_km if mileage_rate is not None else None,
+        distanceKm=distance,
         title=payload.title,
         spent_on=payload.date,
         categoryId=payload.category_id,
-        amount=parse_amount(payload.amount),
-        currency=payload.currency,
+        amount=amount,
+        currency=currency,
         description=payload.description,
+        country=payload.country,
     )
     await expense.insert()
     return expense_view(expense, category.name)
@@ -520,22 +877,91 @@ async def update_expense(
         updates["title"] = payload.title
     if payload.date is not None:
         updates["date"] = payload.date
+    category = await Category.find_one({"_id": expense.category_id, "orgId": org_id})
     if payload.category_id is not None:
-        category = await Category.find_one(
+        next_category = await Category.find_one(
             {"_id": payload.category_id, "orgId": org_id, "active": True},
         )
-        if category is None:
+        if next_category is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Invalid category",
             )
+        category = next_category
         updates["categoryId"] = payload.category_id
+    if payload.amount is not None and payload.mileage is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Provide either amount or mileage",
+        )
+    effective_amount = expense.amount.to_decimal()
+    effective_currency = expense.currency
     if payload.amount is not None:
-        updates["amount"] = parse_amount(payload.amount)
-    if payload.currency is not None:
+        parsed = parse_amount(payload.amount)
+        updates["amount"] = parsed
+        effective_amount = parsed.to_decimal()
+    if payload.mileage is not None:
+        mileage_rate, distance, computed = await resolve_mileage(
+            payload.mileage.rate_id,
+            payload.mileage.distance_km,
+            org_id,
+        )
+        updates["amount"] = computed
+        updates["distanceKm"] = distance
+        updates["mileageRateId"] = mileage_rate.id
+        updates["mileageRate"] = mileage_rate.rate_per_km
+        effective_amount = computed.to_decimal()
+        effective_currency = context.organization.default_currency
+        updates["currency"] = effective_currency
+    if payload.currency is not None and payload.mileage is None:
+        effective_currency = payload.currency
         updates["currency"] = payload.currency
     if payload.description is not None:
         updates["description"] = payload.description
+    if payload.country is not None:
+        updates["country"] = payload.country
+    effective_country = payload.country if payload.country is not None else expense.country
+    effective_date = payload.date if payload.date is not None else expense.spent_on
+    rules_touched = (
+        any(
+            value is not None
+            for value in (payload.amount, payload.mileage, payload.currency, payload.category_id)
+        )
+        or payload.date is not None
+    )
+    if payload.currency is not None or payload.country is not None or payload.mileage is not None:
+        enforce_policy(
+            context.organization,
+            context.user,
+            effective_currency,
+            effective_country,
+        )
+    if rules_touched and category is not None:
+        await enforce_spending_limits(
+            organization=context.organization,
+            user=context.user,
+            category=category,
+            amount=effective_amount,
+            spent_on=effective_date,
+            exclude_id=expense_id,
+        )
+    if expense.budget_id is not None and rules_touched:
+        budget = await BudgetRequest.find_one(
+            {"_id": expense.budget_id, "orgId": org_id, "ownerId": context.user.id},
+        )
+        if budget is not None:
+            if budget.currency != effective_currency:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Budget currency does not match the expense currency",
+                )
+            await ensure_budget_room(
+                budget,
+                org_id=org_id,
+                owner_id=require_user_id(context),
+                amount=effective_amount,
+                exclude_id=expense_id,
+            )
     if payload.receipt_id is not None:
         await require_receipt(payload.receipt_id, context)
         updates["receiptId"] = payload.receipt_id
@@ -718,7 +1144,7 @@ async def submit_report(report_id: PydanticObjectId, context: Authenticated) -> 
 
 @router.get("/admin/reports", response_model=list[ReportSummaryView], response_model_by_alias=True)
 async def admin_list_reports(
-    context: Admin,
+    context: Reviewer,
     report_status: Annotated[ReportStatus | None, Query(alias="status")] = None,
 ) -> list[ReportSummaryView]:
     org_id = require_org_id(context)
@@ -803,7 +1229,7 @@ async def decide_report(
 )
 async def approve_report(
     report_id: PydanticObjectId,
-    context: Admin,
+    context: Reviewer,
     payload: DecisionInput | None = None,
 ) -> ReportDetailView:
     return await decide_report(
@@ -824,7 +1250,7 @@ async def approve_report(
 )
 async def reject_report(
     report_id: PydanticObjectId,
-    context: Admin,
+    context: Reviewer,
     payload: DecisionInput | None = None,
 ) -> ReportDetailView:
     return await decide_report(

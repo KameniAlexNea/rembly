@@ -7,7 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.passwords import hash_password
 from rembly.database import create_mongo_client, init_database
-from rembly.expenses.defaults import seed_default_categories
+from rembly.expenses.defaults import seed_default_categories, seed_default_mileage_rates
 from rembly.models.organization import (
     Organization,
     email_domain,
@@ -71,6 +71,10 @@ async def seed_company(
 
         if await Category.find_one({"orgId": organization.id}) is None:
             await seed_default_categories(organization.id, organization.locale)
+        from rembly.models.mileage import MileageRate
+
+        if await MileageRate.find_one({"orgId": organization.id}) is None:
+            await seed_default_mileage_rates(organization.id, organization.locale)
         print(f"Seeded organization {organization.siren} with admin {email}.")
     finally:
         await client.close()
@@ -88,7 +92,7 @@ def parse_args() -> argparse.Namespace:
         "--roles",
         nargs="+",
         choices=[role.value for role in Role],
-        default=[Role.ADMIN.value, Role.EMPLOYEE.value],
+        default=[Role.ADMIN.value],
     )
     return parser.parse_args()
 

@@ -282,3 +282,87 @@ async def test_expense_validation_and_tenant_isolation(auth_client: httpx.AsyncC
     )
     assert foreign_approve.status_code == 404
     assert other_org.id is not None
+
+
+@pytest.mark.asyncio
+async def test_admin_edits_category_config(auth_client: httpx.AsyncClient) -> None:
+    organization, admin = await create_company("810000000", "admin@categories.example.com")
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
+    csrf = auth_client.cookies.get("rembly_csrf")
+    assert csrf
+    created = await auth_client.post(
+        "/admin/categories",
+        headers={"X-CSRF-Token": csrf},
+        json={"name": "Meals", "description": "Lunch", "maxAmount": "25.00"},
+    )
+    assert created.status_code == 201
+    category_id = created.json()["id"]
+    other = await auth_client.post(
+        "/admin/categories",
+        headers={"X-CSRF-Token": csrf},
+        json={"name": "Transport"},
+    )
+    assert other.status_code == 201
+    other_id = other.json()["id"]
+
+    updated = await auth_client.patch(
+        f"/admin/categories/{category_id}",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "name": "Business meals",
+            "description": (
+                "Restaurants and client lunches.\nRules: max 40 EUR per meal, no alcohol."
+            ),
+            "requiresReceipt": False,
+            "maxAmount": "40.00",
+        },
+    )
+    assert updated.status_code == 200
+    body = updated.json()
+    assert body["name"] == "Business meals"
+    assert "no alcohol" in body["description"]
+    assert body["requiresReceipt"] is False
+    assert body["maxAmount"] == "40.00"
+
+    cleared = await auth_client.patch(
+        f"/admin/categories/{category_id}",
+        headers={"X-CSRF-Token": csrf},
+        json={"maxAmount": None},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["maxAmount"] is None
+    assert cleared.json()["description"] == body["description"]
+
+    emptied = await auth_client.patch(
+        f"/admin/categories/{category_id}",
+        headers={"X-CSRF-Token": csrf},
+        json={"description": ""},
+    )
+    assert emptied.status_code == 200
+    assert emptied.json()["description"] == ""
+
+    duplicate = await auth_client.patch(
+        f"/admin/categories/{other_id}",
+        headers={"X-CSRF-Token": csrf},
+        json={"name": "Business meals"},
+    )
+    assert duplicate.status_code == 409
+    await auth_client.post("/auth/logout", headers={"X-CSRF-Token": csrf})
+
+    await register_employee(
+        auth_client,
+        organization,
+        str(admin.email),
+        "employee@categories.example.com",
+    )
+    assert (
+        await login(auth_client, "employee@categories.example.com", "employee-password-123")
+    ).status_code == 200
+    employee_csrf = auth_client.cookies.get("rembly_csrf")
+    assert employee_csrf
+    forbidden = await auth_client.patch(
+        f"/admin/categories/{category_id}",
+        headers={"X-CSRF-Token": employee_csrf},
+        json={"maxAmount": "10.00"},
+    )
+    assert forbidden.status_code == 403

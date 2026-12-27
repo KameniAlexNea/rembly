@@ -11,23 +11,26 @@ import litellm
 from litellm import acompletion
 
 from rembly.config import Settings
-from rembly.money import format_amount, parse_amount
+from rembly.parsing import (
+    find_date,
+    parse_amount,
+    parse_country,
+    parse_currency,
+    parse_date,
+)
 
 litellm.drop_params = True
 litellm.suppress_debug_info = True
 
-AMOUNT_PATTERN = re.compile(r"\d{1,3}(?:[ .,]\d{3})*[.,]\d{2}|\d+[.,]\d{2}")
-ISO_DATE_PATTERN = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
-LOCAL_DATE_PATTERN = re.compile(r"(\d{2})[/.-](\d{2})[/.-](\d{4})")
 TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
-CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
 
 SYSTEM_PROMPT = (
     "You extract structured data from a single expense receipt. "
     "Reply with only a JSON object containing the keys title, date, amount, currency, "
-    "categoryId and description. date must be ISO YYYY-MM-DD, amount a decimal string with "
-    "two decimals such as \"42.50\", currency an ISO 4217 code, and categoryId must be one of "
-    "the category ids provided by the user. Never invent a category id."
+    "country, categoryId and description. date must be ISO YYYY-MM-DD, amount a decimal "
+    'string with two decimals such as "42.50", currency an ISO 4217 code, country the ISO '
+    "3166-1 alpha-2 code of where the expense was incurred (or null), and categoryId must be "
+    "one of the category ids provided by the user. Never invent a category id."
 )
 
 
@@ -50,6 +53,14 @@ class CategorySpec:
 
 
 @dataclass(frozen=True)
+class ExtractionPolicy:
+    default_currency: str = "EUR"
+    country: str = "FR"
+    allow_foreign_currency: bool = True
+    allow_international_expenses: bool = True
+
+
+@dataclass(frozen=True)
 class Extraction:
     engine: str
     title: str
@@ -58,6 +69,7 @@ class Extraction:
     currency: str
     category_id: str | None
     description: str
+    country: str | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -65,57 +77,6 @@ def _clean_title(filename: str) -> str:
     stem = PurePosixPath(filename).stem
     cleaned = re.sub(r"[-_]+", " ", stem).strip()
     return (cleaned or "Expense")[:120]
-
-
-def _parse_date(raw: object, *, today: datetime.date) -> datetime.date:
-    if isinstance(raw, str):
-        value = raw.strip()[:10]
-        iso = ISO_DATE_PATTERN.match(value)
-        if iso:
-            try:
-                return datetime.date(int(iso.group(1)), int(iso.group(2)), int(iso.group(3)))
-            except ValueError:
-                pass
-        local = LOCAL_DATE_PATTERN.match(value)
-        if local:
-            try:
-                return datetime.date(int(local.group(3)), int(local.group(2)), int(local.group(1)))
-            except ValueError:
-                pass
-    return today
-
-
-def _parse_amount(raw: object) -> str | None:
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        raw = f"{raw:.2f}"
-    if not isinstance(raw, str):
-        return None
-    candidate: str | None = None
-    compact = raw.strip().replace(" ", "")
-    for value in (compact, compact.replace(",", ".")):
-        if re.fullmatch(r"\d+(?:\.\d+)?", value):
-            candidate = value
-            break
-    if candidate is None:
-        match = AMOUNT_PATTERN.search(raw)
-        if match is None:
-            return None
-        candidate = match.group(0).replace(" ", "").replace(",", ".")
-    if candidate.count(".") > 1:
-        parts = candidate.split(".")
-        candidate = "".join(parts[:-1]) + "." + parts[-1]
-    try:
-        return format_amount(parse_amount(candidate))
-    except ValueError:
-        return None
-
-
-def _parse_currency(raw: object) -> str:
-    if isinstance(raw, str):
-        candidate = raw.strip().upper()
-        if CURRENCY_PATTERN.match(candidate):
-            return candidate
-    return "EUR"
 
 
 def _normalize(value: str) -> str:
@@ -169,26 +130,18 @@ def _heuristics(
     filename: str,
     categories: list[CategorySpec],
     today: datetime.date,
+    policy: ExtractionPolicy,
 ) -> dict[str, Any]:
-    date = today
-    for pattern in (ISO_DATE_PATTERN, LOCAL_DATE_PATTERN):
-        found = pattern.search(filename)
-        if found:
-            date = _parse_date(found.group(0), today=today)
-            break
-
-    currency = "EUR"
-    upper = filename.upper()
-    for code, symbol in (("EUR", "€"), ("USD", "$"), ("GBP", "£")):
-        if symbol in filename or code in upper:
-            currency = code
-            break
+    found = find_date(filename)
+    date_text, date = found if found is not None else ("", today)
+    without_date = filename.replace(date_text, " ") if date_text else filename
 
     return {
         "title": _clean_title(filename),
         "date": date.isoformat(),
-        "amount": _parse_amount(filename),
-        "currency": currency,
+        "amount": parse_amount(without_date, decimals_required=True),
+        "currency": parse_currency(filename) or policy.default_currency,
+        "country": None,
         "categoryId": _score_category(filename, categories),
         "description": _clean_title(filename),
     }
@@ -200,6 +153,7 @@ def _sanitize(
     filename: str,
     categories: list[CategorySpec],
     today: datetime.date,
+    policy: ExtractionPolicy,
 ) -> tuple[dict[str, Any], list[str]]:
     warnings: list[str] = []
     title_raw = raw.get("title")
@@ -207,11 +161,16 @@ def _sanitize(
     if not title:
         title = _clean_title(filename)
 
-    date = _parse_date(raw.get("date"), today=today)
-    amount = _parse_amount(raw.get("amount"))
+    date = parse_date(raw.get("date"), fallback=today)
+    amount = parse_amount(raw.get("amount"))
     if amount is None:
         warnings.append("amount_missing")
-    currency = _parse_currency(raw.get("currency"))
+    currency = (
+        parse_currency(raw.get("currency"))
+        or parse_currency(raw.get("amount"))
+        or policy.default_currency
+    )
+    country = parse_country(raw.get("country"))
     category_id = _match_category(
         raw.get("categoryId") or raw.get("category_id"),
         raw.get("category") or raw.get("categoryName"),
@@ -231,6 +190,7 @@ def _sanitize(
             "date": date.isoformat(),
             "amount": amount,
             "currency": currency,
+            "country": country,
             "categoryId": category_id,
             "description": description,
         },
@@ -259,8 +219,18 @@ def _build_user_content(
     filename: str,
     content_type: str,
     categories: list[CategorySpec],
+    policy: ExtractionPolicy,
 ) -> list[dict[str, Any]]:
-    lines = ["Administrator-configured expense categories:"]
+    lines = [
+        f"Company country: {policy.country}",
+        f"Company default currency: {policy.default_currency}",
+        f"Foreign currency expenses allowed: {'yes' if policy.allow_foreign_currency else 'no'}",
+        "International expenses allowed: "
+        + ("yes" if policy.allow_international_expenses else "no"),
+        "Prefer the company default currency unless the receipt clearly states another one.",
+        "",
+        "Administrator-configured expense categories:",
+    ]
     if not categories:
         lines.append("- (no categories configured)")
     for category in categories:
@@ -298,11 +268,13 @@ async def _call_llm(
     content_type: str,
     data: bytes,
     categories: list[CategorySpec],
+    policy: ExtractionPolicy,
 ) -> dict[str, Any] | None:
     content = _build_user_content(
         filename=filename,
         content_type=content_type,
         categories=categories,
+        policy=policy,
     )
     content.append(_attachment_part(content_type, data))
     response = await acompletion(
@@ -330,7 +302,9 @@ async def extract_expense(
     content_type: str,
     data: bytes,
     categories: list[CategorySpec],
+    policy: ExtractionPolicy | None = None,
 ) -> Extraction:
+    active_policy = policy or ExtractionPolicy()
     today = datetime.datetime.now(datetime.UTC).date()
 
     warnings: list[str] = []
@@ -343,6 +317,7 @@ async def extract_expense(
                 content_type=content_type,
                 data=data,
                 categories=categories,
+                policy=active_policy,
             )
         except Exception:
             parsed = None
@@ -351,27 +326,47 @@ async def extract_expense(
     else:
         warnings.append("llm_not_configured")
 
-    raw = parsed if parsed is not None else _heuristics(
-        filename=filename,
-        categories=categories,
-        today=today,
+    raw = (
+        parsed
+        if parsed is not None
+        else _heuristics(
+            filename=filename,
+            categories=categories,
+            today=today,
+            policy=active_policy,
+        )
     )
     sanitized, extra_warnings = _sanitize(
         raw,
         filename=filename,
         categories=categories,
         today=today,
+        policy=active_policy,
     )
     for warning in extra_warnings:
         if warning not in warnings:
             warnings.append(warning)
+    currency_value = str(sanitized["currency"])
+    country_value = sanitized["country"] if isinstance(sanitized["country"], str) else None
+    if (
+        not active_policy.allow_foreign_currency
+        and currency_value != active_policy.default_currency
+    ):
+        warnings.append("currency_not_allowed")
+    if (
+        country_value is not None
+        and not active_policy.allow_international_expenses
+        and country_value != active_policy.country
+    ):
+        warnings.append("country_not_allowed")
     return Extraction(
         engine="llm" if parsed is not None else "fallback",
         title=str(sanitized["title"]),
         date=datetime.date.fromisoformat(str(sanitized["date"])),
         amount=sanitized["amount"] if isinstance(sanitized["amount"], str) else None,
-        currency=str(sanitized["currency"]),
+        currency=currency_value,
         category_id=sanitized["categoryId"] if isinstance(sanitized["categoryId"], str) else None,
         description=str(sanitized["description"]),
+        country=country_value,
         warnings=warnings,
     )

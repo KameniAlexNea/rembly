@@ -17,26 +17,36 @@ def _validated_amount(value: str) -> str:
 
 class CategoryInput(StrictInput):
     name: str = Field(min_length=1, max_length=80)
-    description: str = Field(default="", max_length=500)
+    description: str = Field(default="", max_length=2000)
     requires_receipt: bool = Field(default=True, alias="requiresReceipt")
     max_amount: str | None = Field(default=None, alias="maxAmount")
+    period_max_amount: str | None = Field(default=None, alias="periodMaxAmount")
+    period_days: int | None = Field(default=None, alias="periodDays", ge=1, le=366)
 
-    @field_validator("max_amount")
+    @field_validator("max_amount", "period_max_amount")
     @classmethod
-    def validate_max_amount(cls, value: str | None) -> str | None:
+    def validate_amounts(cls, value: str | None) -> str | None:
         return None if value is None else _validated_amount(value)
+
+    @model_validator(mode="after")
+    def validate_period_limit(self) -> "CategoryInput":
+        if (self.period_max_amount is None) != (self.period_days is None):
+            raise ValueError("Set both periodMaxAmount and periodDays")
+        return self
 
 
 class CategoryUpdateInput(StrictInput):
     name: str | None = Field(default=None, min_length=1, max_length=80)
-    description: str | None = Field(default=None, max_length=500)
+    description: str | None = Field(default=None, max_length=2000)
     requires_receipt: bool | None = Field(default=None, alias="requiresReceipt")
     max_amount: str | None = Field(default=None, alias="maxAmount")
+    period_max_amount: str | None = Field(default=None, alias="periodMaxAmount")
+    period_days: int | None = Field(default=None, alias="periodDays", ge=1, le=366)
     active: bool | None = None
 
-    @field_validator("max_amount")
+    @field_validator("max_amount", "period_max_amount")
     @classmethod
-    def validate_max_amount(cls, value: str | None) -> str | None:
+    def validate_amounts(cls, value: str | None) -> str | None:
         return None if value is None else _validated_amount(value)
 
 
@@ -46,6 +56,47 @@ class CategoryView(BaseModel):
     description: str
     requires_receipt: bool = Field(serialization_alias="requiresReceipt")
     max_amount: str | None = Field(serialization_alias="maxAmount", default=None)
+    period_max_amount: str | None = Field(serialization_alias="periodMaxAmount", default=None)
+    period_days: int | None = Field(serialization_alias="periodDays", default=None)
+    active: bool
+
+
+class MileageInput(StrictInput):
+    rate_id: PydanticObjectId = Field(alias="rateId")
+    distance_km: str = Field(alias="distanceKm")
+
+    @field_validator("distance_km")
+    @classmethod
+    def validate_distance(cls, value: str) -> str:
+        return _validated_amount(value)
+
+
+class MileageRateInput(StrictInput):
+    name: str = Field(min_length=1, max_length=80)
+    rate_per_km: str = Field(alias="ratePerKm")
+    active: bool = True
+
+    @field_validator("rate_per_km")
+    @classmethod
+    def validate_rate(cls, value: str) -> str:
+        return _validated_amount(value)
+
+
+class MileageRateUpdateInput(StrictInput):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    rate_per_km: str | None = Field(default=None, alias="ratePerKm")
+    active: bool | None = None
+
+    @field_validator("rate_per_km")
+    @classmethod
+    def validate_rate(cls, value: str | None) -> str | None:
+        return None if value is None else _validated_amount(value)
+
+
+class MileageRateView(BaseModel):
+    id: str
+    name: str
+    rate_per_km: str = Field(serialization_alias="ratePerKm")
     active: bool
 
 
@@ -53,16 +104,27 @@ class ExpenseInput(StrictInput):
     title: str = Field(min_length=1, max_length=120)
     date: datetime.date
     category_id: PydanticObjectId = Field(alias="categoryId")
-    amount: str
+    amount: str | None = None
     currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$")
     description: str = Field(default="", max_length=1000)
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     report_id: PydanticObjectId | None = Field(default=None, alias="reportId")
     receipt_id: PydanticObjectId | None = Field(default=None, alias="receiptId")
+    budget_id: PydanticObjectId | None = Field(default=None, alias="budgetId")
+    mileage: MileageInput | None = None
 
     @field_validator("amount")
     @classmethod
-    def validate_amount(cls, value: str) -> str:
-        return _validated_amount(value)
+    def validate_amount(cls, value: str | None) -> str | None:
+        return None if value is None else _validated_amount(value)
+
+    @model_validator(mode="after")
+    def validate_amount_or_mileage(self) -> "ExpenseInput":
+        if self.mileage is not None and self.amount is not None:
+            raise ValueError("Provide either amount or mileage")
+        if self.mileage is None and self.amount is None:
+            raise ValueError("Amount is required")
+        return self
 
 
 class ExpenseUpdateInput(StrictInput):
@@ -72,7 +134,9 @@ class ExpenseUpdateInput(StrictInput):
     amount: str | None = None
     currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
     description: str | None = Field(default=None, max_length=1000)
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     receipt_id: PydanticObjectId | None = Field(default=None, alias="receiptId")
+    mileage: MileageInput | None = None
 
     @field_validator("amount")
     @classmethod
@@ -89,9 +153,14 @@ class ExpenseView(BaseModel):
     amount: str
     currency: str
     description: str
+    country: str | None = None
     status: str
     report_id: str | None = Field(serialization_alias="reportId", default=None)
     receipt_id: str | None = Field(serialization_alias="receiptId", default=None)
+    budget_id: str | None = Field(serialization_alias="budgetId", default=None)
+    mileage_rate_id: str | None = Field(serialization_alias="mileageRateId", default=None)
+    mileage_rate: str | None = Field(serialization_alias="mileageRate", default=None)
+    distance_km: str | None = Field(serialization_alias="distanceKm", default=None)
 
 
 class ReportInput(StrictInput):
@@ -152,4 +221,5 @@ class ExtractionView(BaseModel):
     currency: str
     category_id: str | None = Field(serialization_alias="categoryId", default=None)
     description: str
+    country: str | None = None
     warnings: list[str] = Field(default_factory=list)
