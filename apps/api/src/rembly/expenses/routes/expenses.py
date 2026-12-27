@@ -2,20 +2,20 @@ from beanie import PydanticObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from rembly.auth.dependencies import Authenticated, require_csrf
-from rembly.expenses.access import require_org_id, require_user_id
-from rembly.expenses.receipts import require_receipt
-from rembly.expenses.rules import (
+from rembly.expenses.core.rules import (
     enforce_policy,
     enforce_spending_limits,
     ensure_budget_room,
     resolve_mileage,
 )
+from rembly.expenses.core.views import category_names, expense_view
+from rembly.expenses.routes.access import require_org_id, require_user_id
+from rembly.expenses.routes.receipts import require_receipt
 from rembly.expenses.schemas import (
     ExpenseInput,
     ExpenseUpdateInput,
     ExpenseView,
 )
-from rembly.expenses.views import category_names, expense_view
 from rembly.models.base import utc_now
 from rembly.models.budget import BudgetRequest, BudgetStatus
 from rembly.models.category import Category

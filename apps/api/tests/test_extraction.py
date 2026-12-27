@@ -6,8 +6,8 @@ import pytest
 from pydantic import MongoDsn
 
 from rembly.config import Settings
-from rembly.expenses import extraction
-from rembly.expenses.extraction import (
+from rembly.expenses.services import extraction
+from rembly.expenses.services.extraction import (
     CategorySpec,
     ExtractionPolicy,
     LlmSettings,

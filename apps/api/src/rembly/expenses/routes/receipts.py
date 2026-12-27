@@ -7,17 +7,18 @@ from fastapi.responses import Response
 from rembly.auth.dependencies import Authenticated, require_csrf
 from rembly.config import Settings
 from rembly.database import get_mongo
-from rembly.expenses.access import require_org_id
-from rembly.expenses.extraction import (
-    extract_expense,
-    llm_settings,
-)
-from rembly.expenses.rules import category_specs, extraction_policy
+from rembly.expenses.core.rules import category_specs, extraction_policy
+from rembly.expenses.core.views import receipt_view
+from rembly.expenses.routes.access import require_org_id
 from rembly.expenses.schemas import (
     ExtractionView,
     ReceiptView,
 )
-from rembly.expenses.storage import (
+from rembly.expenses.services.extraction import (
+    extract_expense,
+    llm_settings,
+)
+from rembly.expenses.services.storage import (
     MAX_RECEIPT_BYTES,
     detect_media_type,
     digest,
@@ -25,7 +26,6 @@ from rembly.expenses.storage import (
     sanitize_filename,
     store_receipt,
 )
-from rembly.expenses.views import receipt_view
 from rembly.models.base import utc_now
 from rembly.models.category import Category
 from rembly.models.receipt import ReceiptFile

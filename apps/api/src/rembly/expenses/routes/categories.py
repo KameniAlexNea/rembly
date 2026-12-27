@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.dependencies import Admin, Authenticated, require_csrf
-from rembly.expenses.access import require_org_id
+from rembly.expenses.core.views import category_view, mileage_rate_view
+from rembly.expenses.routes.access import require_org_id
 from rembly.expenses.schemas import (
     CategoryInput,
     CategoryUpdateInput,
@@ -12,7 +13,6 @@ from rembly.expenses.schemas import (
     MileageRateUpdateInput,
     MileageRateView,
 )
-from rembly.expenses.views import category_view, mileage_rate_view
 from rembly.models.base import utc_now
 from rembly.models.category import Category
 from rembly.models.mileage import MileageRate

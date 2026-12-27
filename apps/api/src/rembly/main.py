@@ -11,7 +11,6 @@ from rembly.admin.router import router as admin_router
 from rembly.auth.router import router as auth_router
 from rembly.config import get_settings
 from rembly.database import database_lifespan
-from rembly.expenses.budgets import router as budgets_router
 from rembly.expenses.router import router as expenses_router
 
 
@@ -58,7 +57,6 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(expenses_router)
-    app.include_router(budgets_router)
 
     @app.get("/livez", tags=["health"])
     async def livez() -> dict[str, str]:

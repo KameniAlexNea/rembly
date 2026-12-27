@@ -2,7 +2,7 @@ import httpx
 import pytest
 from bson import ObjectId
 
-from rembly.expenses.storage import MAX_RECEIPT_BYTES
+from rembly.expenses.services.storage import MAX_RECEIPT_BYTES
 from tests.integration.test_authentication import create_company, login
 from tests.integration.test_expenses import register_employee
 

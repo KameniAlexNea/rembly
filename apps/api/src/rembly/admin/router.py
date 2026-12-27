@@ -17,7 +17,7 @@ from rembly.auth.dependencies import Admin, Authenticated, require_csrf
 from rembly.auth.router import unusable_password_hash, user_view
 from rembly.auth.schemas import UserView
 from rembly.config import Settings
-from rembly.expenses.extraction import check_llm, llm_settings
+from rembly.expenses.services.extraction import check_llm, llm_settings
 from rembly.models.base import utc_now
 from rembly.models.category import Category
 from rembly.models.organization import Organization, email_domain

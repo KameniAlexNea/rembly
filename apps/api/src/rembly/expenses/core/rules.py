@@ -5,7 +5,7 @@ from decimal import Decimal
 from beanie import PydanticObjectId
 from fastapi import HTTPException, status
 
-from rembly.expenses.extraction import (
+from rembly.expenses.services.extraction import (
     CategorySpec,
     ExtractionPolicy,
 )

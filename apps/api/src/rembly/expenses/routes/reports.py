@@ -3,16 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
 
 from rembly.auth.dependencies import Authenticated, require_csrf
-from rembly.expenses.access import require_org_id
-from rembly.expenses.schemas import (
-    ExpenseSubmitInput,
-    ExpenseView,
-    ReportDetailView,
-    ReportInput,
-    ReportSummaryView,
-    ReportUpdateInput,
-)
-from rembly.expenses.views import (
+from rembly.expenses.core.views import (
     category_names,
     expense_view,
     grouped_expenses,
@@ -22,6 +13,15 @@ from rembly.expenses.views import (
     report_events_payload,
     reports_csv,
     user_emails,
+)
+from rembly.expenses.routes.access import require_org_id
+from rembly.expenses.schemas import (
+    ExpenseSubmitInput,
+    ExpenseView,
+    ReportDetailView,
+    ReportInput,
+    ReportSummaryView,
+    ReportUpdateInput,
 )
 from rembly.models.base import utc_now
 from rembly.models.expense import Expense, ExpenseStatus
