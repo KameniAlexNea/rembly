@@ -164,6 +164,8 @@ SCHEMA_VALIDATORS: dict[str, dict[str, object]] = {
             "amount": {"bsonType": "decimal"},
             "currency": {"bsonType": "string", "pattern": "^[A-Z]{3}$"},
             "status": {"enum": ["pending", "approved", "rejected"]},
+            "decidedAt": {"bsonType": ["date", "null"]},
+            "decidedBy": {"bsonType": ["objectId", "null"]},
             "decisionNote": {"bsonType": "string"},
         },
     },

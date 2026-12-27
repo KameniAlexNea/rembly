@@ -1,4 +1,5 @@
 import datetime
+from typing import Literal
 
 from beanie import PydanticObjectId
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -200,6 +201,11 @@ class DecisionInput(StrictInput):
     note: str = Field(default="", max_length=1000)
 
 
+class ExpenseDecisionInput(StrictInput):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=1000)
+
+
 class ReportEventView(BaseModel):
     type: str
     at: datetime.datetime
@@ -216,6 +222,7 @@ class ReportSummaryView(BaseModel):
     status: str
     expense_count: int = Field(serialization_alias="expenseCount")
     total: str
+    reimbursable_total: str = Field(serialization_alias="reimbursableTotal", default="0.00")
     owner_email: str | None = Field(serialization_alias="ownerEmail", default=None)
     validator_email: str | None = Field(serialization_alias="validatorEmail", default=None)
     decided_at: datetime.datetime | None = Field(serialization_alias="decidedAt", default=None)

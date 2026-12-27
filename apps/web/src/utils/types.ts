@@ -24,6 +24,8 @@ export type Budget = {
   currency: string;
   status: string;
   decisionNote: string;
+  decidedAt: string | null;
+  decidedByEmail: string | null;
   consumed: string;
   remaining: string;
   ownerEmail?: string | null;
@@ -101,6 +103,7 @@ export type ReportSummary = {
   status: string;
   expenseCount: number;
   total: string;
+  reimbursableTotal: string;
   ownerEmail: string | null;
   validatorEmail: string | null;
   decidedAt: string | null;

@@ -25,6 +25,7 @@ from rembly.expenses.schemas import (
     CategoryUpdateInput,
     CategoryView,
     DecisionInput,
+    ExpenseDecisionInput,
     ExpenseInput,
     ExpenseSubmitInput,
     ExpenseUpdateInput,
@@ -129,6 +130,17 @@ def total_of(expenses: list[Expense]) -> str:
     return str(total.quantize(Decimal("0.01")))
 
 
+REIMBURSABLE_STATUSES = frozenset(
+    {ExpenseStatus.APPROVED.value, ExpenseStatus.REIMBURSED.value},
+)
+
+
+def reimbursable_of(expenses: list[Expense]) -> str:
+    return total_of(
+        [expense for expense in expenses if str(expense.status) in REIMBURSABLE_STATUSES]
+    )
+
+
 async def user_emails(
     org_id: PydanticObjectId,
     user_ids: set[PydanticObjectId],
@@ -216,6 +228,7 @@ def report_summary(
         status=str(report.status),
         expense_count=len(expenses),
         total=total_of(expenses),
+        reimbursable_total=reimbursable_of(expenses),
         owner_email=email_map.get(report.owner_id),
         validator_email=email_map.get(report.validator_id)
         if report.validator_id is not None
@@ -1518,20 +1531,9 @@ async def find_admin_report(
     return report
 
 
-async def decide_report(
-    report_id: PydanticObjectId,
-    context: Admin,
-    *,
-    expected: ReportStatus,
-    target: ReportStatus,
-    expense_status: ExpenseStatus,
-    note: str,
-) -> ReportDetailView:
-    org_id = require_org_id(context)
-    report = await find_admin_report(report_id, context, expected)
+def ensure_report_validator(report: ExpenseReport, context: Reviewer) -> None:
     if (
-        expected is ReportStatus.SUBMITTED
-        and report.validator_id is not None
+        report.validator_id is not None
         and Role.ADMIN not in context.user.roles
         and context.user.id != report.validator_id
     ):
@@ -1539,12 +1541,30 @@ async def decide_report(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Report is assigned to another validator",
         )
+
+
+async def finalize_report_review(
+    report: ExpenseReport,
+    context: Reviewer,
+    org_id: PydanticObjectId,
+    note: str,
+) -> ExpenseReport:
+    """Close the review once every expense is decided; stay submitted otherwise."""
+    expenses = await Expense.find({"orgId": org_id, "reportId": report.id}).to_list()
+    statuses = {str(expense.status) for expense in expenses}
+    if not expenses or ExpenseStatus.SUBMITTED.value in statuses:
+        return report
+    target = (
+        ReportStatus.REJECTED
+        if statuses == {ExpenseStatus.REJECTED.value}
+        else ReportStatus.APPROVED
+    )
     now = utc_now()
     decision_event = ReportEvent(
         type=ReportEventType(target.value),
         at=now,
         actorId=context.user.id,
-        note=note if target is not ReportStatus.REIMBURSED else "",
+        note=note,
     )
     await report.set(
         {
@@ -1556,20 +1576,132 @@ async def decide_report(
             "updatedAt": now,
         },
     )
-    await Expense.find({"orgId": org_id, "reportId": report.id}).update_many(
+    refreshed = await ExpenseReport.find_one({"_id": report.id, "orgId": org_id})
+    return refreshed or report
+
+
+async def reload_report_detail(
+    report: ExpenseReport,
+    org_id: PydanticObjectId,
+) -> ReportDetailView:
+    refreshed = await ExpenseReport.find_one({"_id": report.id, "orgId": org_id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    return await report_detail(refreshed)
+
+
+async def decide_expense(
+    report: ExpenseReport,
+    context: Reviewer,
+    org_id: PydanticObjectId,
+    *,
+    expense: Expense,
+    target: ExpenseStatus,
+    note: str,
+) -> None:
+    now = utc_now()
+    await expense.set(
+        {
+            "status": target.value,
+            "decidedAt": now,
+            "decidedBy": context.user.id,
+            "updatedAt": now,
+        },
+    )
+    await finalize_report_review(report, context, org_id, note)
+
+
+async def decide_report(
+    report_id: PydanticObjectId,
+    context: Reviewer,
+    *,
+    expected: ReportStatus,
+    target: ExpenseStatus,
+    note: str,
+) -> ReportDetailView:
+    """Apply one decision to every expense still awaiting it (bulk approve/reject/reimburse)."""
+    org_id = require_org_id(context)
+    report = await find_admin_report(report_id, context, expected)
+    if expected is ReportStatus.SUBMITTED:
+        ensure_report_validator(report, context)
+    source = (
+        ExpenseStatus.APPROVED if target is ExpenseStatus.REIMBURSED else ExpenseStatus.SUBMITTED
+    )
+    expenses = await Expense.find(
+        {"orgId": org_id, "reportId": report.id, "status": source.value},
+    ).to_list()
+    if not expenses:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Report is not in the expected state",
+        )
+    now = utc_now()
+    await Expense.find({"_id": {"$in": [expense.id for expense in expenses]}}).update_many(
         {
             "$set": {
-                "status": expense_status.value,
+                "status": target.value,
                 "decidedAt": now,
                 "decidedBy": context.user.id,
                 "updatedAt": now,
             },
         },
     )
-    refreshed = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
-    if refreshed is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
-    return await report_detail(refreshed)
+    if target is ExpenseStatus.REIMBURSED:
+        decision_event = ReportEvent(
+            type=ReportEventType.REIMBURSED,
+            at=now,
+            actorId=context.user.id,
+        )
+        await report.set(
+            {
+                "status": ReportStatus.REIMBURSED.value,
+                "decidedAt": now,
+                "decidedBy": context.user.id,
+                "decisionNote": note,
+                "events": report_events_payload(report, decision_event),
+                "updatedAt": now,
+            },
+        )
+    else:
+        await finalize_report_review(report, context, org_id, note)
+    return await reload_report_detail(report, org_id)
+
+
+@router.post(
+    "/admin/reports/{report_id}/expenses/{expense_id}/decision",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def decide_report_expense(
+    report_id: PydanticObjectId,
+    expense_id: PydanticObjectId,
+    payload: ExpenseDecisionInput,
+    context: Reviewer,
+) -> ReportDetailView:
+    org_id = require_org_id(context)
+    report = await find_admin_report(report_id, context, ReportStatus.SUBMITTED)
+    ensure_report_validator(report, context)
+    expense = await Expense.find_one(
+        {"_id": expense_id, "orgId": org_id, "reportId": report.id},
+    )
+    if expense is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    if expense.status != ExpenseStatus.SUBMITTED:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Expense is not awaiting review",
+        )
+    target = ExpenseStatus.APPROVED if payload.decision == "approve" else ExpenseStatus.REJECTED
+    await decide_expense(
+        report,
+        context,
+        org_id,
+        expense=expense,
+        target=target,
+        note=payload.note,
+    )
+    return await reload_report_detail(report, org_id)
 
 
 @router.post(
@@ -1587,8 +1719,7 @@ async def approve_report(
         report_id,
         context,
         expected=ReportStatus.SUBMITTED,
-        target=ReportStatus.APPROVED,
-        expense_status=ExpenseStatus.APPROVED,
+        target=ExpenseStatus.APPROVED,
         note=payload.note if payload is not None else "",
     )
 
@@ -1608,8 +1739,7 @@ async def reject_report(
         report_id,
         context,
         expected=ReportStatus.SUBMITTED,
-        target=ReportStatus.REJECTED,
-        expense_status=ExpenseStatus.REJECTED,
+        target=ExpenseStatus.REJECTED,
         note=payload.note if payload is not None else "",
     )
 
@@ -1628,7 +1758,6 @@ async def reimburse_report(
         report_id,
         context,
         expected=ReportStatus.APPROVED,
-        target=ReportStatus.REIMBURSED,
-        expense_status=ExpenseStatus.REIMBURSED,
+        target=ExpenseStatus.REIMBURSED,
         note="",
     )

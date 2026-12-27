@@ -416,6 +416,9 @@ async def test_budgets_request_approval_and_consumption(auth_client: httpx.Async
     )
     assert approved.status_code == 200
     assert approved.json()["status"] == "approved"
+    assert approved.json()["decisionNote"] == "Approved for the client meeting"
+    assert approved.json()["decidedByEmail"] == "admin@budgets.example.com"
+    assert approved.json()["decidedAt"] is not None
     again = await auth_client.post(
         f"/admin/budgets/{budget['id']}/approve",
         headers={"X-CSRF-Token": admin_csrf},
@@ -453,6 +456,9 @@ async def test_budgets_request_approval_and_consumption(auth_client: httpx.Async
     assert first.json()["budgetId"] == budget["id"]
     remaining_view = await auth_client.get("/budgets")
     assert remaining_view.status_code == 200
+    assert remaining_view.json()[0]["decisionNote"] == "Approved for the client meeting"
+    assert remaining_view.json()[0]["decidedByEmail"] == "admin@budgets.example.com"
+    assert remaining_view.json()[0]["decidedAt"] is not None
     assert remaining_view.json()[0]["consumed"] == "150.00"
     assert remaining_view.json()[0]["remaining"] == "50.00"
     second = await auth_client.post(

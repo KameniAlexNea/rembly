@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { Modal } from "@/components/modal";
+import { ReceiptPreview } from "@/components/receipt-preview";
 import { ReportHistory } from "@/components/report-history";
 import { StatusBadge, type StatusMessages } from "@/components/status-badge";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -57,6 +58,12 @@ type ReimbursementsMessages = StatusMessages & {
   reimburse: string;
   decisionNote: string;
   decisionNotePlaceholder: string;
+  acceptExpense: string;
+  reimbursable: string;
+  decisionSectionHint: string;
+  expenseDecisionFailed: string;
+  receiptPreview: string;
+  openReceipt: string;
   noReportsInQueue: string;
   noSubmittedReports: string;
   reportLoadFailed: string;
@@ -103,6 +110,7 @@ export function Reimbursements({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [previewReceiptId, setPreviewReceiptId] = useState<string | null>(null);
 
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
@@ -136,6 +144,7 @@ export function Reimbursements({
   async function openDetail(reportId: string) {
     setError(null);
     setNote("");
+    setPreviewReceiptId(null);
     try {
       setDetail(await apiFetch<ReportDetail>(`/reports/${reportId}`));
     } catch {
@@ -180,6 +189,47 @@ export function Reimbursements({
       setError(messages.reportExportFailed);
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function decideExpense(
+    reportId: string,
+    expenseId: string,
+    decision: "approve" | "reject",
+  ) {
+    setBusy(true);
+    setError(null);
+    try {
+      setDetail(
+        await apiFetch<ReportDetail>(
+          `/admin/reports/${reportId}/expenses/${expenseId}/decision`,
+          { method: "POST", body: { decision, note } },
+        ),
+      );
+      refresh();
+    } catch {
+      setError(messages.expenseDecisionFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decideRemaining(reportId: string, decision: "approve" | "reject") {
+    setBusy(true);
+    setError(null);
+    try {
+      setDetail(
+        await apiFetch<ReportDetail>(`/admin/reports/${reportId}/${decision}`, {
+          method: "POST",
+          body: { note },
+        }),
+      );
+      setNote("");
+      refresh();
+    } catch {
+      setError(messages.reportActionFailed);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -344,8 +394,13 @@ export function Reimbursements({
                         <td className="px-4 py-3 text-slate-600">
                           {formatPeriod(report.periodStart, report.periodEnd)}
                         </td>
-                        <td className="px-4 py-3 text-right font-semibold text-slate-800">
-                          {report.total} EUR
+                        <td className="px-4 py-3 text-right">
+                          <p className="font-semibold text-slate-800">{report.total} EUR</p>
+                          {report.reimbursableTotal !== report.total ? (
+                            <p className="text-[11px] text-slate-400">
+                              {messages.reimbursable} : {report.reimbursableTotal} EUR
+                            </p>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3 text-right text-slate-600">
                           {report.expenseCount}
@@ -388,6 +443,11 @@ export function Reimbursements({
                   {messages.reportPeriod} : {formatPeriod(detail.periodStart, detail.periodEnd)}
                 </span>
                 <span className="font-semibold text-slate-800">{detail.total} EUR</span>
+                {detail.reimbursableTotal !== detail.total ? (
+                  <span className="text-xs text-slate-500">
+                    {messages.reimbursable} : {detail.reimbursableTotal} EUR
+                  </span>
+                ) : null}
               </div>
 
               {detail.description ? (
@@ -401,33 +461,98 @@ export function Reimbursements({
                 </p>
               ) : null}
 
-              <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold">{messages.expenseTitle}</th>
-                      <th className="px-3 py-2 font-semibold">{messages.expenseCategory}</th>
-                      <th className="px-3 py-2 font-semibold">{messages.expenseDate}</th>
-                      <th className="px-3 py-2 text-right font-semibold">{messages.total}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {detail.expenses.map((expense) => (
-                      <tr key={expense.id}>
-                        <td className="px-3 py-2 font-medium text-slate-800">{expense.title}</td>
-                        <td className="px-3 py-2 text-slate-600">{expense.categoryName}</td>
-                        <td className="px-3 py-2 text-slate-600">{formatDate(expense.date)}</td>
-                        <td className="px-3 py-2 text-right font-semibold text-slate-800">
-                          {expense.amount} {expense.currency}
-                        </td>
+              <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[520px] text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">{messages.expenseTitle}</th>
+                        <th className="px-3 py-2 font-semibold">{messages.expenseCategory}</th>
+                        <th className="px-3 py-2 font-semibold">{messages.expenseDate}</th>
+                        <th className="px-3 py-2 text-right font-semibold">{messages.total}</th>
+                        <th className="px-3 py-2 font-semibold">{messages.statusColumn}</th>
+                        <th className="px-3 py-2 text-right font-semibold">{messages.actions}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {detail.expenses.map((expense) => (
+                        <tr
+                          className={
+                            previewReceiptId === expense.receiptId ? "bg-slate-50" : undefined
+                          }
+                          key={expense.id}
+                        >
+                          <td className="px-3 py-2 font-medium text-slate-800">
+                            {expense.title}
+                          </td>
+                          <td className="px-3 py-2 text-slate-600">{expense.categoryName}</td>
+                          <td className="px-3 py-2 text-slate-600">{formatDate(expense.date)}</td>
+                          <td className="px-3 py-2 text-right font-semibold text-slate-800">
+                            {expense.amount} {expense.currency}
+                          </td>
+                          <td className="px-3 py-2">
+                            <StatusBadge messages={messages} status={expense.status} />
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex justify-end gap-1.5">
+                              {expense.receiptId ? (
+                                <button
+                                  className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                                  onClick={() =>
+                                    setPreviewReceiptId((current) =>
+                                      current === expense.receiptId ? null : expense.receiptId,
+                                    )
+                                  }
+                                  type="button"
+                                >
+                                  {messages.receiptPreview}
+                                </button>
+                              ) : null}
+                              {isReviewer && detail.status === "submitted" &&
+                              expense.status === "submitted" ? (
+                                <>
+                                  <button
+                                    className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-red-600 transition hover:border-red-300 disabled:opacity-60"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      decideExpense(detail.id, expense.id, "reject")
+                                    }
+                                    type="button"
+                                  >
+                                    {messages.reject}
+                                  </button>
+                                  <button
+                                    className="rounded-lg bg-[var(--primary)] px-2 py-1 text-[11px] font-bold text-white disabled:opacity-60"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      decideExpense(detail.id, expense.id, "approve")
+                                    }
+                                    type="button"
+                                  >
+                                    {messages.acceptExpense}
+                                  </button>
+                                </>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {previewReceiptId ? (
+                  <ReceiptPreview
+                    alt={messages.receiptPreview}
+                    openLabel={messages.openReceipt}
+                    previewLabel={messages.receiptPreview}
+                    receiptId={previewReceiptId}
+                  />
+                ) : null}
               </div>
 
               {isReviewer && detail.status === "submitted" ? (
                 <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-3">
+                  <p className="text-[11px] text-slate-500">{messages.decisionSectionHint}</p>
                   <label className="block text-xs font-semibold text-slate-600">
                     {messages.decisionNote}
                     <textarea
@@ -439,11 +564,11 @@ export function Reimbursements({
                       value={note}
                     />
                   </label>
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     <button
                       className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-red-600 disabled:opacity-60"
                       disabled={busy}
-                      onClick={() => decide("reject", detail.id)}
+                      onClick={() => decideRemaining(detail.id, "reject")}
                       type="button"
                     >
                       {messages.reject}

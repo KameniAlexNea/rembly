@@ -256,3 +256,131 @@ async def test_reports_csv_export(auth_client: httpx.AsyncClient) -> None:
     empty_export = await auth_client.get("/admin/reports/export", params={"status": "approved"})
     assert empty_export.status_code == 200
     assert list(csv.DictReader(io.StringIO(empty_export.text))) == []
+
+
+@pytest.mark.asyncio
+async def test_reviewer_accepts_some_receipts_and_rejects_others(
+    auth_client: httpx.AsyncClient,
+) -> None:
+    organization, admin = await create_company("930000047", "admin@partial.example.com")
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
+    admin_csrf = auth_client.cookies.get("rembly_csrf")
+    assert admin_csrf
+    category = await auth_client.post(
+        "/admin/categories",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"name": "Travel", "requiresReceipt": False},
+    )
+    assert category.status_code == 201
+    category_id = category.json()["id"]
+    await auth_client.post("/auth/logout", headers={"X-CSRF-Token": admin_csrf})
+
+    await register_employee(
+        auth_client,
+        organization,
+        str(admin.email),
+        "employee@partial.example.com",
+    )
+    assert (
+        await login(auth_client, "employee@partial.example.com", "employee-password-123")
+    ).status_code == 200
+    csrf = auth_client.cookies.get("rembly_csrf")
+    assert csrf
+    report = (
+        await auth_client.post(
+            "/reports",
+            headers={"X-CSRF-Token": csrf},
+            json={"title": "Business trip"},
+        )
+    ).json()
+    expense_ids: list[str] = []
+    for title, amount in (("Train", "30.00"), ("Hotel", "100.00"), ("Taxi", "20.00")):
+        expense = await auth_client.post(
+            "/expenses",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "title": title,
+                "date": "2026-12-20",
+                "categoryId": category_id,
+                "amount": amount,
+            },
+        )
+        assert expense.status_code == 201
+        expense_ids.append(expense.json()["id"])
+        attached = await auth_client.post(
+            f"/reports/{report['id']}/expenses/{expense.json()['id']}",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert attached.status_code == 200
+    submitted = await auth_client.post(
+        f"/reports/{report['id']}/submit",
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert submitted.status_code == 200
+    await auth_client.post("/auth/logout", headers={"X-CSRF-Token": csrf})
+
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
+    admin_csrf = auth_client.cookies.get("rembly_csrf")
+    assert admin_csrf
+
+    approved_expense = await auth_client.post(
+        f"/admin/reports/{report['id']}/expenses/{expense_ids[0]}/decision",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"decision": "approve"},
+    )
+    assert approved_expense.status_code == 200
+    partial = approved_expense.json()
+    assert partial["status"] == "submitted"
+    assert {item["title"]: item["status"] for item in partial["expenses"]} == {
+        "Train": "approved",
+        "Hotel": "submitted",
+        "Taxi": "submitted",
+    }
+    assert partial["reimbursableTotal"] == "30.00"
+
+    rejected_expense = await auth_client.post(
+        f"/admin/reports/{report['id']}/expenses/{expense_ids[1]}/decision",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"decision": "reject"},
+    )
+    assert rejected_expense.status_code == 200
+    assert rejected_expense.json()["status"] == "submitted"
+
+    decided_twice = await auth_client.post(
+        f"/admin/reports/{report['id']}/expenses/{expense_ids[0]}/decision",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"decision": "reject"},
+    )
+    assert decided_twice.status_code == 409
+
+    last = await auth_client.post(
+        f"/admin/reports/{report['id']}/expenses/{expense_ids[2]}/decision",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"decision": "approve", "note": "Taxi ok"},
+    )
+    assert last.status_code == 200
+    closed = last.json()
+    assert closed["status"] == "approved"
+    assert closed["decisionNote"] == "Taxi ok"
+    assert [event["type"] for event in closed["events"]] == ["created", "submitted", "approved"]
+    assert closed["total"] == "150.00"
+    assert closed["reimbursableTotal"] == "50.00"
+
+    reimbursed = await auth_client.post(
+        f"/admin/reports/{report['id']}/reimburse",
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert reimbursed.status_code == 200
+    assert {item["title"]: item["status"] for item in reimbursed.json()["expenses"]} == {
+        "Train": "reimbursed",
+        "Hotel": "rejected",
+        "Taxi": "reimbursed",
+    }
+    assert reimbursed.json()["reimbursableTotal"] == "50.00"
+
+    unknown_expense = await auth_client.post(
+        f"/admin/reports/{report['id']}/expenses/{expense_ids[0]}/decision",
+        headers={"X-CSRF-Token": admin_csrf},
+        json={"decision": "approve"},
+    )
+    assert unknown_expense.status_code == 409
