@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import AsyncIterator
 
@@ -6,6 +7,7 @@ import pytest_asyncio
 from fastapi import FastAPI
 from pydantic import MongoDsn
 from pymongo.asynchronous.mongo_client import AsyncMongoClient
+from pymongo.errors import AutoReconnect
 
 from rembly.config import Settings
 from rembly.database import init_database
@@ -15,6 +17,19 @@ TEST_MONGODB_URI = os.environ.get(
     "TEST_MONGODB_URI",
     "mongodb://localhost:27017/rembly_auth_test?directConnection=true",
 )
+
+
+async def init_with_retry(client: AsyncMongoClient[dict[str, object]]) -> None:
+    # Remote MongoDB occasionally drops a pooled connection while building indexes
+    # on a fresh event loop; a short retry keeps the fixture deterministic.
+    for attempt in range(3):
+        try:
+            await init_database(client)
+            return
+        except AutoReconnect:
+            if attempt == 2:
+                raise
+            await asyncio.sleep(0.5 * (attempt + 1))
 
 
 @pytest_asyncio.fixture
@@ -27,10 +42,10 @@ async def auth_client() -> AsyncIterator[httpx.AsyncClient]:
     )
     client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(str(settings.mongodb_uri))
     try:
-        await init_database(client)
+        await init_with_retry(client)
         database = client.get_default_database()
         await client.drop_database(database.name)
-        await init_database(client)
+        await init_with_retry(client)
         app: FastAPI = create_app()
         app.state.settings = settings
         app.state.mongo = client

@@ -23,6 +23,7 @@ from rembly.auth.sessions import (
     hash_session_token,
     parse_session_cookie,
 )
+from rembly.expenses.defaults import seed_default_categories
 from rembly.models.base import utc_now
 from rembly.models.organization import Organization, email_domain, new_organization
 from rembly.models.session import AuthSession, LoginAttempt
@@ -252,6 +253,7 @@ async def register(payload: RegisterInput, request: Request, response: Response)
             raise RuntimeError("persisted team is required")
         await user.set({"teamIds": [team.id]})
         user.team_ids = [team.id]
+        await seed_default_categories(organization.id, organization.locale)
     except Exception:
         await organization.delete()
         raise

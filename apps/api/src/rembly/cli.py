@@ -7,6 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.passwords import hash_password
 from rembly.database import create_mongo_client, init_database
+from rembly.expenses.defaults import seed_default_categories
 from rembly.models.organization import (
     Organization,
     email_domain,
@@ -66,6 +67,10 @@ async def seed_company(
             await team.insert()
             if team.id is not None:
                 await user.set({"teamIds": [team.id]})
+        from rembly.models.category import Category
+
+        if await Category.find_one({"orgId": organization.id}) is None:
+            await seed_default_categories(organization.id, organization.locale)
         print(f"Seeded organization {organization.siren} with admin {email}.")
     finally:
         await client.close()

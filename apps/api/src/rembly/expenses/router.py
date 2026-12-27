@@ -1,0 +1,857 @@
+from collections import defaultdict
+from decimal import Decimal
+from typing import Annotated
+
+from beanie import PydanticObjectId
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import Response
+from pymongo.errors import DuplicateKeyError
+
+from rembly.auth.dependencies import Admin, Authenticated, require_csrf
+from rembly.database import get_mongo
+from rembly.expenses.extraction import CategorySpec, extract_expense
+from rembly.expenses.schemas import (
+    CategoryInput,
+    CategoryUpdateInput,
+    CategoryView,
+    DecisionInput,
+    ExpenseInput,
+    ExpenseUpdateInput,
+    ExpenseView,
+    ExtractionView,
+    ReceiptView,
+    ReportDetailView,
+    ReportInput,
+    ReportSummaryView,
+    ReportUpdateInput,
+)
+from rembly.expenses.storage import (
+    MAX_RECEIPT_BYTES,
+    detect_media_type,
+    digest,
+    load_receipt,
+    sanitize_filename,
+    store_receipt,
+)
+from rembly.models.base import utc_now
+from rembly.models.category import Category
+from rembly.models.expense import Expense, ExpenseStatus
+from rembly.models.receipt import ReceiptFile
+from rembly.models.report import ExpenseReport, ReportStatus
+from rembly.models.user import Role, User
+from rembly.money import format_amount, parse_amount
+
+router = APIRouter(tags=["expenses"])
+
+
+def require_org_id(context: Authenticated) -> PydanticObjectId:
+    if context.organization.id is None:
+        raise RuntimeError("persisted organization is required")
+    return context.organization.id
+
+
+def category_view(category: Category) -> CategoryView:
+    if category.id is None:
+        raise RuntimeError("persisted category is required")
+    return CategoryView(
+        id=str(category.id),
+        name=category.name,
+        description=category.description,
+        requires_receipt=category.requires_receipt,
+        max_amount=format_amount(category.max_amount) if category.max_amount is not None else None,
+        active=category.active,
+    )
+
+
+def expense_view(expense: Expense, category_name: str) -> ExpenseView:
+    if expense.id is None:
+        raise RuntimeError("persisted expense is required")
+    return ExpenseView(
+        id=str(expense.id),
+        title=expense.title,
+        date=expense.spent_on,
+        category_id=str(expense.category_id),
+        category_name=category_name,
+        amount=format_amount(expense.amount),
+        currency=expense.currency,
+        description=expense.description,
+        status=str(expense.status),
+        report_id=str(expense.report_id) if expense.report_id is not None else None,
+        receipt_id=str(expense.receipt_id) if expense.receipt_id is not None else None,
+    )
+
+
+async def category_names(org_id: PydanticObjectId) -> dict[PydanticObjectId, str]:
+    categories = await Category.find({"orgId": org_id}).to_list()
+    return {category.id: category.name for category in categories if category.id is not None}
+
+
+def total_of(expenses: list[Expense]) -> str:
+    total = sum((expense.amount.to_decimal() for expense in expenses), Decimal("0"))
+    return str(total.quantize(Decimal("0.01")))
+
+
+def report_summary(
+    report: ExpenseReport,
+    expenses: list[Expense],
+    owner_email: str | None = None,
+) -> ReportSummaryView:
+    if report.id is None:
+        raise RuntimeError("persisted report is required")
+    return ReportSummaryView(
+        id=str(report.id),
+        title=report.title,
+        period_start=report.period_start,
+        period_end=report.period_end,
+        status=str(report.status),
+        expense_count=len(expenses),
+        total=total_of(expenses),
+        owner_email=owner_email,
+        decision_note=report.decision_note,
+    )
+
+
+async def grouped_expenses(
+    org_id: PydanticObjectId,
+    report_ids: list[PydanticObjectId],
+) -> dict[PydanticObjectId, list[Expense]]:
+    if not report_ids:
+        return {}
+    expenses = await Expense.find(
+        {"orgId": org_id, "reportId": {"$in": report_ids}},
+    ).to_list()
+    groups: dict[PydanticObjectId, list[Expense]] = defaultdict(list)
+    for expense in expenses:
+        if expense.report_id is not None:
+            groups[expense.report_id].append(expense)
+    return groups
+
+
+async def report_detail(report: ExpenseReport) -> ReportDetailView:
+    if report.id is None:
+        raise RuntimeError("persisted report is required")
+    if report.org_id is None:
+        raise RuntimeError("persisted organization is required")
+    expenses = await Expense.find({"orgId": report.org_id, "reportId": report.id}).to_list()
+    names = await category_names(report.org_id)
+    ordered = sorted(expenses, key=lambda expense: expense.spent_on)
+    summary = report_summary(report, ordered)
+    return ReportDetailView(
+        **summary.model_dump(),
+        expenses=[
+            expense_view(expense, names.get(expense.category_id, "")) for expense in ordered
+        ],
+    )
+
+
+async def find_owned_report(
+    report_id: PydanticObjectId,
+    context: Authenticated,
+    *,
+    allow_admin: bool = False,
+) -> ExpenseReport:
+    org_id = require_org_id(context)
+    report = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    is_owner = report.owner_id == context.user.id
+    is_admin = Role.ADMIN in context.user.roles
+    if not is_owner and not (allow_admin and is_admin):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    return report
+
+
+async def find_editable_report(
+    report_id: PydanticObjectId,
+    context: Authenticated,
+) -> ExpenseReport:
+    report = await find_owned_report(report_id, context)
+    if report.status != ReportStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Report is no longer editable",
+        )
+    return report
+
+
+def receipt_view(receipt: ReceiptFile) -> ReceiptView:
+    if receipt.id is None:
+        raise RuntimeError("persisted receipt is required")
+    return ReceiptView(
+        id=str(receipt.id),
+        filename=receipt.filename,
+        content_type=receipt.content_type,
+        size=receipt.size,
+    )
+
+
+async def find_receipt(
+    receipt_id: PydanticObjectId,
+    context: Authenticated,
+    *,
+    allow_admin: bool = False,
+) -> ReceiptFile:
+    org_id = require_org_id(context)
+    receipt = await ReceiptFile.find_one({"_id": receipt_id, "orgId": org_id})
+    if receipt is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Receipt not found")
+    is_owner = receipt.owner_id == context.user.id
+    is_admin = allow_admin and Role.ADMIN in context.user.roles
+    if not is_owner and not is_admin:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Receipt not found")
+    return receipt
+
+
+def category_specs(categories: list[Category]) -> list[CategorySpec]:
+    specs: list[CategorySpec] = []
+    for category in categories:
+        if category.id is None:
+            continue
+        specs.append(
+            CategorySpec(
+                id=str(category.id),
+                name=category.name,
+                description=category.description,
+                requires_receipt=category.requires_receipt,
+                max_amount=format_amount(category.max_amount)
+                if category.max_amount is not None
+                else None,
+            )
+        )
+    return specs
+
+
+async def require_receipt(
+    receipt_id: PydanticObjectId,
+    context: Authenticated,
+) -> ReceiptFile:
+    receipt = await ReceiptFile.find_one(
+        {
+            "_id": receipt_id,
+            "orgId": require_org_id(context),
+            "ownerId": context.user.id,
+        }
+    )
+    if receipt is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid receipt",
+        )
+    return receipt
+
+
+@router.get("/categories", response_model=list[CategoryView], response_model_by_alias=True)
+async def list_categories(context: Authenticated) -> list[CategoryView]:
+    org_id = require_org_id(context)
+    categories = await Category.find({"orgId": org_id, "active": True}).to_list()
+    ordered = sorted(categories, key=lambda category: category.name.casefold())
+    return [category_view(category) for category in ordered]
+
+
+@router.post(
+    "/admin/categories",
+    response_model=CategoryView,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_category(payload: CategoryInput, context: Admin) -> CategoryView:
+    category = Category(
+        orgId=require_org_id(context),
+        name=payload.name,
+        description=payload.description,
+        requires_receipt=payload.requires_receipt,
+        max_amount=parse_amount(payload.max_amount) if payload.max_amount is not None else None,
+    )
+    try:
+        await category.insert()
+    except DuplicateKeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Category already exists",
+        ) from error
+    return category_view(category)
+
+
+@router.patch(
+    "/admin/categories/{category_id}",
+    response_model=CategoryView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_category(
+    category_id: PydanticObjectId,
+    payload: CategoryUpdateInput,
+    context: Admin,
+) -> CategoryView:
+    org_id = require_org_id(context)
+    category = await Category.find_one({"_id": category_id, "orgId": org_id})
+    if category is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+    updates: dict[str, object] = {"updatedAt": utc_now()}
+    if payload.name is not None:
+        updates["name"] = payload.name
+    if payload.description is not None:
+        updates["description"] = payload.description
+    if payload.requires_receipt is not None:
+        updates["requiresReceipt"] = payload.requires_receipt
+    if payload.max_amount is not None:
+        updates["maxAmount"] = parse_amount(payload.max_amount)
+    if payload.active is not None:
+        updates["active"] = payload.active
+    try:
+        await category.set(updates)
+    except DuplicateKeyError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Category already exists",
+        ) from error
+    refreshed = await Category.find_one({"_id": category_id, "orgId": org_id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+    return category_view(refreshed)
+
+
+@router.post(
+    "/expenses/receipts",
+    response_model=ReceiptView,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def upload_receipt(
+    request: Request,
+    context: Authenticated,
+    file: Annotated[UploadFile, File()],
+) -> ReceiptView:
+    org_id = require_org_id(context)
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > MAX_RECEIPT_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Receipt exceeds 10 MB",
+            )
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Empty receipt",
+        )
+    content_type = detect_media_type(data)
+    if content_type is None:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Only PDF, PNG, and JPG receipts are accepted",
+        )
+    filename = sanitize_filename(file.filename)
+    database = get_mongo(request).get_default_database()
+    gridfs_id = await store_receipt(database, filename=filename, data=data, org_id=org_id)
+    receipt = ReceiptFile(
+        orgId=org_id,
+        ownerId=context.user.id,
+        filename=filename,
+        contentType=content_type,
+        size=size,
+        sha256=digest(data),
+        gridfsId=gridfs_id,
+    )
+    await receipt.insert()
+    return receipt_view(receipt)
+
+
+@router.get("/expenses/receipts/{receipt_id}")
+async def download_receipt(
+    receipt_id: PydanticObjectId,
+    request: Request,
+    context: Authenticated,
+) -> Response:
+    receipt = await find_receipt(receipt_id, context, allow_admin=True)
+    database = get_mongo(request).get_default_database()
+    data = await load_receipt(database, receipt.gridfs_id)
+    return Response(
+        content=data,
+        media_type=receipt.content_type,
+        headers={
+            "Content-Disposition": f'inline; filename="{receipt.filename}"',
+            "Cache-Control": "no-store, private",
+        },
+    )
+
+
+@router.post(
+    "/expenses/receipts/{receipt_id}/extract",
+    response_model=ExtractionView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def extract_receipt(
+    receipt_id: PydanticObjectId,
+    request: Request,
+    context: Authenticated,
+) -> ExtractionView:
+    receipt = await find_receipt(receipt_id, context)
+    org_id = require_org_id(context)
+    categories = await Category.find({"orgId": org_id, "active": True}).to_list()
+    database = get_mongo(request).get_default_database()
+    data = await load_receipt(database, receipt.gridfs_id)
+    extraction = await extract_expense(
+        settings=request.app.state.settings,
+        filename=receipt.filename,
+        content_type=receipt.content_type,
+        data=data,
+        categories=category_specs(categories),
+    )
+    await receipt.set(
+        {
+            "extraction": {
+                "engine": extraction.engine,
+                "title": extraction.title,
+                "date": extraction.date.isoformat(),
+                "amount": extraction.amount,
+                "currency": extraction.currency,
+                "categoryId": extraction.category_id,
+                "description": extraction.description,
+                "warnings": extraction.warnings,
+            },
+            "updatedAt": utc_now(),
+        }
+    )
+    return ExtractionView(
+        receipt_id=str(receipt_id),
+        engine=extraction.engine,
+        title=extraction.title,
+        date=extraction.date,
+        amount=extraction.amount,
+        currency=extraction.currency,
+        category_id=extraction.category_id,
+        description=extraction.description,
+        warnings=extraction.warnings,
+    )
+
+
+@router.get("/expenses", response_model=list[ExpenseView], response_model_by_alias=True)
+async def list_expenses(context: Authenticated) -> list[ExpenseView]:
+    org_id = require_org_id(context)
+    expenses = await Expense.find(
+        {"orgId": org_id, "ownerId": context.user.id},
+    ).to_list()
+    names = await category_names(org_id)
+    ordered = sorted(expenses, key=lambda expense: expense.spent_on, reverse=True)
+    return [expense_view(expense, names.get(expense.category_id, "")) for expense in ordered]
+
+
+@router.post(
+    "/expenses",
+    response_model=ExpenseView,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_expense(payload: ExpenseInput, context: Authenticated) -> ExpenseView:
+    org_id = require_org_id(context)
+    category = await Category.find_one(
+        {"_id": payload.category_id, "orgId": org_id, "active": True},
+    )
+    if category is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid category",
+        )
+    if payload.report_id is not None:
+        report = await ExpenseReport.find_one(
+            {"_id": payload.report_id, "orgId": org_id, "ownerId": context.user.id},
+        )
+        if report is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+        if report.status != ReportStatus.DRAFT:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Report is no longer editable",
+            )
+    if payload.receipt_id is not None:
+        await require_receipt(payload.receipt_id, context)
+    expense = Expense(
+        orgId=org_id,
+        ownerId=context.user.id,
+        reportId=payload.report_id,
+        receiptId=payload.receipt_id,
+        title=payload.title,
+        spent_on=payload.date,
+        categoryId=payload.category_id,
+        amount=parse_amount(payload.amount),
+        currency=payload.currency,
+        description=payload.description,
+    )
+    await expense.insert()
+    return expense_view(expense, category.name)
+
+
+@router.patch(
+    "/expenses/{expense_id}",
+    response_model=ExpenseView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_expense(
+    expense_id: PydanticObjectId,
+    payload: ExpenseUpdateInput,
+    context: Authenticated,
+) -> ExpenseView:
+    org_id = require_org_id(context)
+    expense = await Expense.find_one(
+        {"_id": expense_id, "orgId": org_id, "ownerId": context.user.id},
+    )
+    if expense is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    if expense.status != ExpenseStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft expenses can be edited",
+        )
+    updates: dict[str, object] = {}
+    if payload.title is not None:
+        updates["title"] = payload.title
+    if payload.date is not None:
+        updates["date"] = payload.date
+    if payload.category_id is not None:
+        category = await Category.find_one(
+            {"_id": payload.category_id, "orgId": org_id, "active": True},
+        )
+        if category is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid category",
+            )
+        updates["categoryId"] = payload.category_id
+    if payload.amount is not None:
+        updates["amount"] = parse_amount(payload.amount)
+    if payload.currency is not None:
+        updates["currency"] = payload.currency
+    if payload.description is not None:
+        updates["description"] = payload.description
+    if payload.receipt_id is not None:
+        await require_receipt(payload.receipt_id, context)
+        updates["receiptId"] = payload.receipt_id
+    if updates:
+        updates["updatedAt"] = utc_now()
+        await expense.set(updates)
+    refreshed = await Expense.find_one(
+        {"_id": expense_id, "orgId": org_id, "ownerId": context.user.id},
+    )
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    names = await category_names(org_id)
+    return expense_view(refreshed, names.get(refreshed.category_id, ""))
+
+
+@router.delete(
+    "/expenses/{expense_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_csrf)],
+)
+async def delete_expense(expense_id: PydanticObjectId, context: Authenticated) -> None:
+    org_id = require_org_id(context)
+    expense = await Expense.find_one(
+        {"_id": expense_id, "orgId": org_id, "ownerId": context.user.id},
+    )
+    if expense is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    if expense.status != ExpenseStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft expenses can be deleted",
+        )
+    await expense.delete()
+
+
+@router.get("/reports", response_model=list[ReportSummaryView], response_model_by_alias=True)
+async def list_reports(context: Authenticated) -> list[ReportSummaryView]:
+    org_id = require_org_id(context)
+    reports = await ExpenseReport.find(
+        {"orgId": org_id, "ownerId": context.user.id},
+    ).to_list()
+    groups = await grouped_expenses(org_id, [report.id for report in reports if report.id])
+    ordered = sorted(reports, key=lambda report: report.created_at, reverse=True)
+    return [
+        report_summary(report, groups.get(report.id, []) if report.id is not None else [])
+        for report in ordered
+    ]
+
+
+@router.post(
+    "/reports",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf)],
+)
+async def create_report(payload: ReportInput, context: Authenticated) -> ReportDetailView:
+    report = ExpenseReport(
+        orgId=require_org_id(context),
+        ownerId=context.user.id,
+        title=payload.title,
+        period_start=payload.period_start,
+        period_end=payload.period_end,
+    )
+    await report.insert()
+    return await report_detail(report)
+
+
+@router.get("/reports/{report_id}", response_model=ReportDetailView, response_model_by_alias=True)
+async def get_report(report_id: PydanticObjectId, context: Authenticated) -> ReportDetailView:
+    report = await find_owned_report(report_id, context, allow_admin=True)
+    return await report_detail(report)
+
+
+@router.patch(
+    "/reports/{report_id}",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_report(
+    report_id: PydanticObjectId,
+    payload: ReportUpdateInput,
+    context: Authenticated,
+) -> ReportDetailView:
+    org_id = require_org_id(context)
+    report = await find_editable_report(report_id, context)
+    period_start = payload.period_start if payload.period_start is not None else report.period_start
+    period_end = payload.period_end if payload.period_end is not None else report.period_end
+    if period_start is not None and period_end is not None and period_end < period_start:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Period end must be after period start",
+        )
+    updates: dict[str, object] = {"periodStart": period_start, "periodEnd": period_end}
+    if payload.title is not None:
+        updates["title"] = payload.title
+    updates["updatedAt"] = utc_now()
+    await report.set(updates)
+    refreshed = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    return await report_detail(refreshed)
+
+
+@router.post(
+    "/reports/{report_id}/expenses/{expense_id}",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def attach_expense(
+    report_id: PydanticObjectId,
+    expense_id: PydanticObjectId,
+    context: Authenticated,
+) -> ReportDetailView:
+    org_id = require_org_id(context)
+    report = await find_editable_report(report_id, context)
+    expense = await Expense.find_one(
+        {"_id": expense_id, "orgId": org_id, "ownerId": context.user.id},
+    )
+    if expense is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    if expense.status != ExpenseStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft expenses can be attached",
+        )
+    await expense.set({"reportId": report.id, "updatedAt": utc_now()})
+    return await report_detail(report)
+
+
+@router.delete(
+    "/reports/{report_id}/expenses/{expense_id}",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def detach_expense(
+    report_id: PydanticObjectId,
+    expense_id: PydanticObjectId,
+    context: Authenticated,
+) -> ReportDetailView:
+    org_id = require_org_id(context)
+    report = await find_editable_report(report_id, context)
+    expense = await Expense.find_one(
+        {"_id": expense_id, "orgId": org_id, "ownerId": context.user.id, "reportId": report.id},
+    )
+    if expense is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    await expense.set({"reportId": None, "updatedAt": utc_now()})
+    return await report_detail(report)
+
+
+@router.post(
+    "/reports/{report_id}/submit",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def submit_report(report_id: PydanticObjectId, context: Authenticated) -> ReportDetailView:
+    org_id = require_org_id(context)
+    report = await find_editable_report(report_id, context)
+    expenses = await Expense.find({"orgId": org_id, "reportId": report.id}).to_list()
+    if not expenses:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Add at least one expense before submitting",
+        )
+    now = utc_now()
+    await report.set({"status": ReportStatus.SUBMITTED.value, "submittedAt": now, "updatedAt": now})
+    await Expense.find({"orgId": org_id, "reportId": report.id}).update(
+        {"$set": {"status": ExpenseStatus.SUBMITTED.value, "submittedAt": now, "updatedAt": now}},
+    )
+    refreshed = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    return await report_detail(refreshed)
+
+
+@router.get("/admin/reports", response_model=list[ReportSummaryView], response_model_by_alias=True)
+async def admin_list_reports(
+    context: Admin,
+    report_status: Annotated[ReportStatus | None, Query(alias="status")] = None,
+) -> list[ReportSummaryView]:
+    org_id = require_org_id(context)
+    query: dict[str, object] = {"orgId": org_id}
+    if report_status is not None:
+        query["status"] = report_status.value
+    reports = await ExpenseReport.find(query).to_list()
+    groups = await grouped_expenses(org_id, [report.id for report in reports if report.id])
+    owner_ids = {report.owner_id for report in reports}
+    owners = await User.find({"_id": {"$in": list(owner_ids)}, "orgId": org_id}).to_list()
+    emails = {owner.id: str(owner.email) for owner in owners if owner.id is not None}
+    ordered = sorted(reports, key=lambda report: report.created_at, reverse=True)
+    return [
+        report_summary(
+            report,
+            groups.get(report.id, []) if report.id is not None else [],
+            emails.get(report.owner_id),
+        )
+        for report in ordered
+    ]
+
+
+async def find_admin_report(
+    report_id: PydanticObjectId,
+    context: Admin,
+    expected: ReportStatus,
+) -> ExpenseReport:
+    org_id = require_org_id(context)
+    report = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    if report.status != expected:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Report is not in the expected state",
+        )
+    return report
+
+
+async def decide_report(
+    report_id: PydanticObjectId,
+    context: Admin,
+    *,
+    expected: ReportStatus,
+    target: ReportStatus,
+    expense_status: ExpenseStatus,
+    note: str,
+) -> ReportDetailView:
+    org_id = require_org_id(context)
+    report = await find_admin_report(report_id, context, expected)
+    now = utc_now()
+    await report.set(
+        {
+            "status": target.value,
+            "decidedAt": now,
+            "decidedBy": context.user.id,
+            "decisionNote": note,
+            "updatedAt": now,
+        },
+    )
+    await Expense.find({"orgId": org_id, "reportId": report.id}).update(
+        {
+            "$set": {
+                "status": expense_status.value,
+                "decidedAt": now,
+                "decidedBy": context.user.id,
+                "updatedAt": now,
+            },
+        },
+    )
+    refreshed = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    return await report_detail(refreshed)
+
+
+@router.post(
+    "/admin/reports/{report_id}/approve",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def approve_report(
+    report_id: PydanticObjectId,
+    context: Admin,
+    payload: DecisionInput | None = None,
+) -> ReportDetailView:
+    return await decide_report(
+        report_id,
+        context,
+        expected=ReportStatus.SUBMITTED,
+        target=ReportStatus.APPROVED,
+        expense_status=ExpenseStatus.APPROVED,
+        note=payload.note if payload is not None else "",
+    )
+
+
+@router.post(
+    "/admin/reports/{report_id}/reject",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def reject_report(
+    report_id: PydanticObjectId,
+    context: Admin,
+    payload: DecisionInput | None = None,
+) -> ReportDetailView:
+    return await decide_report(
+        report_id,
+        context,
+        expected=ReportStatus.SUBMITTED,
+        target=ReportStatus.REJECTED,
+        expense_status=ExpenseStatus.REJECTED,
+        note=payload.note if payload is not None else "",
+    )
+
+
+@router.post(
+    "/admin/reports/{report_id}/reimburse",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def reimburse_report(
+    report_id: PydanticObjectId,
+    context: Admin,
+) -> ReportDetailView:
+    return await decide_report(
+        report_id,
+        context,
+        expected=ReportStatus.APPROVED,
+        target=ReportStatus.REIMBURSED,
+        expense_status=ExpenseStatus.REIMBURSED,
+        note="",
+    )
