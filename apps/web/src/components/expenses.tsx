@@ -5,6 +5,7 @@ import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from
 
 import { AppShell } from "@/components/app-shell";
 import { Modal } from "@/components/modal";
+import { PdfPreview } from "@/components/pdf-preview";
 import { StatusBadge, type StatusMessages } from "@/components/status-badge";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { apiFetch, apiFetchBlob } from "@/utils/api";
@@ -855,6 +856,8 @@ export function Expenses({
                             className="max-h-[420px] w-full rounded-lg bg-white object-contain"
                             src={visiblePreview.url}
                           />
+                        ) : visiblePreview.contentType === "application/pdf" ? (
+                          <PdfPreview title={messages.receiptPreview} url={visiblePreview.url} />
                         ) : (
                           <iframe
                             className="h-[420px] w-full rounded-lg bg-white"

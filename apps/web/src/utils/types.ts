@@ -53,6 +53,16 @@ export type ExpensePolicy = {
   country: string;
   allowForeignCurrency: boolean;
   allowInternationalExpenses: boolean;
+  llmModel: string;
+  llmApiKeySet: boolean;
+  llmApiKeyHint: string | null;
+  llmApiBase: string | null;
+};
+
+export type LlmTestResult = {
+  ok: boolean;
+  model: string;
+  detail: string;
 };
 
 export type ReceiptInfo = {

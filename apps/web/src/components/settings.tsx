@@ -8,7 +8,13 @@ import { AppShell } from "@/components/app-shell";
 import { Modal } from "@/components/modal";
 import { useSessionGuard } from "@/hooks/use-session-guard";
 import { apiFetch } from "@/utils/api";
-import { CURRENCIES, type Category, type ExpensePolicy, type MileageRate } from "@/utils/types";
+import {
+  CURRENCIES,
+  type Category,
+  type ExpensePolicy,
+  type LlmTestResult,
+  type MileageRate,
+} from "@/utils/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const MEMBER_PAGE_SIZE = 20;
@@ -110,6 +116,23 @@ type SettingsMessages = {
   allowInternationalExpensesHint: string;
   policySaved: string;
   policySaveFailed: string;
+  llmTitle: string;
+  llmHint: string;
+  llmModel: string;
+  llmModelPlaceholder: string;
+  llmApiKey: string;
+  llmApiKeyPlaceholder: string;
+  llmApiKeyHint: string;
+  llmApiBase: string;
+  llmApiBasePlaceholder: string;
+  llmSave: string;
+  llmSaved: string;
+  llmSaveFailed: string;
+  llmTest: string;
+  llmTesting: string;
+  llmTestOk: string;
+  llmTestFailed: string;
+  llmClearKey: string;
   memberPolicy: string;
   spendingLimit: string;
   spendingPeriodDays: string;
@@ -224,6 +247,14 @@ export function Settings({
   const [policyInternational, setPolicyInternational] = useState(true);
   const [policySaving, setPolicySaving] = useState(false);
   const [policySaved, setPolicySaved] = useState(false);
+  const [llmModel, setLlmModel] = useState("");
+  const [llmApiKey, setLlmApiKey] = useState("");
+  const [llmApiKeyHint, setLlmApiKeyHint] = useState<string | null>(null);
+  const [llmApiBase, setLlmApiBase] = useState("");
+  const [llmBusy, setLlmBusy] = useState(false);
+  const [llmTesting, setLlmTesting] = useState(false);
+  const [llmSaved, setLlmSaved] = useState(false);
+  const [llmTestResult, setLlmTestResult] = useState<LlmTestResult | null>(null);
   const [categoryPeriodMax, setCategoryPeriodMax] = useState("");
   const [categoryPeriodDays, setCategoryPeriodDays] = useState("");
   const [editCategoryPeriodMax, setEditCategoryPeriodMax] = useState("");
@@ -318,6 +349,9 @@ export function Settings({
           setPolicyCountry(policy.country);
           setPolicyForeignCurrency(policy.allowForeignCurrency);
           setPolicyInternational(policy.allowInternationalExpenses);
+          setLlmModel(policy.llmModel);
+          setLlmApiKeyHint(policy.llmApiKeyHint);
+          setLlmApiBase(policy.llmApiBase ?? "");
         }
         if (active) setState("ready");
       } catch {
@@ -379,6 +413,71 @@ export function Settings({
       setActionError(messages.policySaveFailed);
     } finally {
       setPolicySaving(false);
+    }
+  }
+
+  function applyLlmPolicy(updated: ExpensePolicy) {
+    setLlmModel(updated.llmModel);
+    setLlmApiKeyHint(updated.llmApiKeyHint);
+    setLlmApiBase(updated.llmApiBase ?? "");
+    setLlmApiKey("");
+  }
+
+  async function saveLlm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLlmBusy(true);
+    setLlmSaved(false);
+    setLlmTestResult(null);
+    setActionError(null);
+    try {
+      const body: Record<string, string> = {
+        llmModel: llmModel.trim(),
+        llmApiBase: llmApiBase.trim(),
+      };
+      if (llmApiKey.trim().length > 0) {
+        body.llmApiKey = llmApiKey.trim();
+      }
+      applyLlmPolicy(
+        await apiFetch<ExpensePolicy>("/admin/settings", { method: "PATCH", body }),
+      );
+      setLlmSaved(true);
+    } catch {
+      setActionError(messages.llmSaveFailed);
+    } finally {
+      setLlmBusy(false);
+    }
+  }
+
+  async function clearLlmKey() {
+    setLlmBusy(true);
+    setLlmSaved(false);
+    setActionError(null);
+    try {
+      applyLlmPolicy(
+        await apiFetch<ExpensePolicy>("/admin/settings", {
+          method: "PATCH",
+          body: { llmApiKey: "" },
+        }),
+      );
+    } catch {
+      setActionError(messages.llmSaveFailed);
+    } finally {
+      setLlmBusy(false);
+    }
+  }
+
+  async function testLlm() {
+    setLlmTesting(true);
+    setLlmTestResult(null);
+    setActionError(null);
+    try {
+      setLlmTestResult(
+        await apiFetch<LlmTestResult>("/admin/settings/llm-test", { method: "POST" }),
+      );
+    } catch {
+      setActionError(messages.llmTestFailed);
+    } finally {
+      setLlmTesting(false);
     }
   }
 
@@ -1175,6 +1274,99 @@ export function Settings({
                   type="submit"
                 >
                   {policySaving ? messages.saving : messages.save}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-bold text-slate-900">{messages.llmTitle}</h2>
+            <p className="mt-1 text-xs text-slate-500">{messages.llmHint}</p>
+            <form className="mt-4 space-y-4" onSubmit={saveLlm}>
+              <label className="block text-xs font-semibold text-slate-600">
+                {messages.llmModel}
+                <input
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+                  maxLength={120}
+                  onChange={(event) => setLlmModel(event.target.value)}
+                  placeholder={messages.llmModelPlaceholder}
+                  value={llmModel}
+                />
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-600">
+                  {messages.llmApiKey}
+                  <input
+                    autoComplete="off"
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+                    maxLength={400}
+                    onChange={(event) => setLlmApiKey(event.target.value)}
+                    placeholder={llmApiKeyHint ?? messages.llmApiKeyPlaceholder}
+                    type="password"
+                    value={llmApiKey}
+                  />
+                  {llmApiKeyHint ? (
+                    <span className="mt-1 block text-[11px] font-normal text-slate-400">
+                      {messages.llmApiKeyHint}
+                    </span>
+                  ) : null}
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  {messages.llmApiBase}
+                  <input
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+                    maxLength={400}
+                    onChange={(event) => setLlmApiBase(event.target.value)}
+                    placeholder={messages.llmApiBasePlaceholder}
+                    value={llmApiBase}
+                  />
+                </label>
+              </div>
+              {llmTestResult ? (
+                <p
+                  aria-live="polite"
+                  className={`rounded-lg border px-3 py-2 text-xs ${
+                    llmTestResult.ok
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-red-200 bg-red-50 text-red-700"
+                  }`}
+                >
+                  <span className="font-semibold">
+                    {llmTestResult.ok ? messages.llmTestOk : messages.llmTestFailed}
+                  </span>
+                  {llmTestResult.model ? ` · ${llmTestResult.model}` : ""} — {llmTestResult.detail}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {llmSaved ? (
+                  <span className="text-xs font-semibold text-[var(--primary)]">
+                    {messages.llmSaved}
+                  </span>
+                ) : null}
+                {llmApiKeyHint ? (
+                  <button
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-red-300 hover:text-red-600 disabled:opacity-60"
+                    disabled={llmBusy}
+                    onClick={clearLlmKey}
+                    type="button"
+                  >
+                    {messages.llmClearKey}
+                  </button>
+                ) : null}
+                <button
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-60"
+                  disabled={llmTesting || llmModel.trim().length === 0}
+                  onClick={testLlm}
+                  type="button"
+                >
+                  {llmTesting ? messages.llmTesting : messages.llmTest}
+                </button>
+                <button
+                  className="rounded-lg bg-[var(--primary)] px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
+                  disabled={llmBusy}
+                  type="submit"
+                >
+                  {llmBusy ? messages.saving : messages.llmSave}
                 </button>
               </div>
             </form>
