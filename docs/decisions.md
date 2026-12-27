@@ -38,7 +38,7 @@ Python uses exact direct versions in `pyproject.toml` plus `uv.lock`. Web direct
 
 ## 10. Company email domain identifies the login tenant
 
-Company administrators sign in with their company email address and password. Employees sign in with only their company email address; the server resolves the email domain to an organization and scopes all subsequent user/session queries with that organization ID. New employee emails at a company domain are attached to the company as pending and require administrator approval before access. Each organization has a unique custom company email domain (e.g. `acme.com`, public providers rejected) and a unique Luhn-validated 9-digit SIREN. This avoids global email uniqueness and supports the same email in different companies. Verification codes (OTP) will be added later.
+Company administrators and employees sign in with their company email address and password; the server resolves the email domain to an organization and scopes all subsequent user/session queries with that organization ID. A new employee email at a company domain chooses its password on first sign-in, is attached as pending, and requires administrator approval before access so knowing an email alone is not enough. Each organization has a unique custom company email domain (e.g. `acme.com`, public providers rejected) and a unique Luhn-validated 9-digit SIREN. This avoids global email uniqueness and supports the same email in different companies. Verification codes (OTP) will be added later.
 
 ## 11. Opaque HMAC-signed session cookies
 

@@ -37,7 +37,7 @@ Then open:
 - API liveness: <http://localhost:8000/livez>
 - API readiness and MongoDB status: <http://localhost:8000/readyz>
 
-Register your company workspace and its first administrator at <http://localhost:3000/en/register-organization> (company administrators set a password). Everyone signs in at <http://localhost:3000/en/sign-in>: company administrators enter their email and password; employees enter only their company email address. The company is resolved from the email domain; new employees are attached as pending and must be approved by a company admin from the dashboard before they can enter. Company domains must be custom domains; public email providers such as Gmail or Yahoo are rejected.
+Register your company workspace and its first administrator at <http://localhost:3000/en/register-organization> (company administrators set a password). Everyone signs in at <http://localhost:3000/en/sign-in> with their company email and password. The company is resolved from the email domain; a new employee chooses a password on first sign-in, is attached as pending, and must be approved by a company admin from the dashboard before they can enter. Company domains must be custom domains; public email providers such as Gmail or Yahoo are rejected.
 
 Alternatively, bootstrap the first company and administrator with the CLI. It prompts for the administrator password so it does not enter shell history:
 
