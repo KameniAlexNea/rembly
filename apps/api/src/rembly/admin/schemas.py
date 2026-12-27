@@ -1,5 +1,5 @@
 from beanie import PydanticObjectId
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.networks import EmailStr
 
 from rembly.models.user import Role
@@ -11,7 +11,6 @@ class StrictInput(BaseModel):
 
 class CreateUserInput(StrictInput):
     email: EmailStr
-    password: SecretStr = Field(min_length=12, max_length=1024)
     roles: list[Role] = Field(default_factory=lambda: [Role.EMPLOYEE], min_length=1)
     active: bool = True
 

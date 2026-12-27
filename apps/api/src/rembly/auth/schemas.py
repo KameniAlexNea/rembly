@@ -13,12 +13,7 @@ class StrictInput(BaseModel):
 
 class LoginInput(StrictInput):
     email: EmailStr
-    password: SecretStr = Field(min_length=1, max_length=1024)
-
-
-class JoinInput(StrictInput):
-    email: EmailStr
-    password: SecretStr = Field(min_length=12, max_length=1024)
+    password: SecretStr | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class RegisterInput(StrictInput):

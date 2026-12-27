@@ -12,20 +12,56 @@ DOMAIN_PATTERN = re.compile(
 PUBLIC_EMAIL_DOMAINS = frozenset(
     {
         "aol.com",
+        "fastmail.com",
         "gmail.com",
         "googlemail.com",
         "gmx.com",
+        "gmx.net",
+        "hey.com",
         "hotmail.com",
         "icloud.com",
         "live.com",
         "mail.com",
+        "me.com",
+        "msn.com",
         "outlook.com",
         "proton.me",
         "protonmail.com",
+        "tuta.com",
+        "tutanota.com",
+        "yahoo.co.uk",
         "yahoo.com",
         "yandex.com",
+        "ymail.com",
     }
 )
+PUBLIC_EMAIL_PROVIDER_LABELS = frozenset(
+    {
+        "aol",
+        "fastmail",
+        "gmail",
+        "googlemail",
+        "gmx",
+        "hey",
+        "hotmail",
+        "icloud",
+        "live",
+        "mail",
+        "msn",
+        "outlook",
+        "proton",
+        "protonmail",
+        "tuta",
+        "tutanota",
+        "yahoo",
+        "yandex",
+        "ymail",
+    }
+)
+
+
+def is_public_email_domain(domain: str) -> bool:
+    return domain in PUBLIC_EMAIL_DOMAINS or domain.split(".", 1)[0] in PUBLIC_EMAIL_PROVIDER_LABELS
 
 
 def is_valid_siren(value: str) -> bool:
@@ -62,8 +98,11 @@ def validate_organization_domain(value: str) -> str:
     tld = domain.rsplit(".", 1)[-1]
     if len(tld) < 2 or not tld.isalpha():
         raise ValueError("Enter a valid company email domain")
-    if domain in PUBLIC_EMAIL_DOMAINS:
-        raise ValueError("Use your company email domain, not a public email provider")
+    if is_public_email_domain(domain):
+        raise ValueError(
+            "Use your company's own domain (e.g. acme.com), "
+            "not a public provider like Gmail or Yahoo"
+        )
     return domain
 
 

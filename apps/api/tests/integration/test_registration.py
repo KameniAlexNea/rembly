@@ -57,12 +57,12 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
     assert logout.status_code == 200
     login = await auth_client.post(
         "/auth/login",
-        json={
-            "email": "owner@newco.example.com",
-            "password": "long-enough-password",
-        },
+        json={"email": "owner@newco.example.com", "password": "long-enough-password"},
     )
     assert login.status_code == 200
+    assert (
+        await auth_client.post("/auth/login", json={"email": "owner@newco.example.com"})
+    ).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -117,9 +117,11 @@ async def test_register_validates_input(auth_client: httpx.AsyncClient) -> None:
         {**valid, "siren": "abcdefghi"},
         {**valid, "domain": "not a domain"},
         {**valid, "domain": "gmail.com", "email": "valid@gmail.com"},
+        {**valid, "domain": "yahoo.fr", "email": "valid@yahoo.fr"},
+        {**valid, "domain": "outlook.com", "email": "valid@outlook.com"},
         {**valid, "email": "valid@other.example.com"},
-        {**valid, "password": "too-short"},
         {**valid, "email": "not-an-email"},
+        {**valid, "password": "too-short"},
         {**valid, "organizationName": ""},
         {**valid, "unexpected": "field"},
     ]

@@ -1,4 +1,5 @@
 import hashlib
+import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -6,13 +7,8 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.dependencies import Authenticated, require_csrf
-from rembly.auth.passwords import (
-    hash_password,
-    password_needs_rehash,
-    verify_password,
-    verify_without_user,
-)
-from rembly.auth.schemas import JoinInput, LoginInput, RegisterInput, SessionView, UserView
+from rembly.auth.passwords import hash_password, verify_password
+from rembly.auth.schemas import LoginInput, RegisterInput, SessionView, UserView
 from rembly.auth.sessions import (
     CSRF_COOKIE,
     SESSION_COOKIE,
@@ -30,6 +26,10 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 
 LOGIN_WINDOW_MINUTES = 15
 LOGIN_MAX_ATTEMPTS = 10
+
+
+async def unusable_password_hash() -> str:
+    return await hash_password(secrets.token_urlsafe(32))
 
 
 def user_view(user: User) -> UserView:
@@ -137,8 +137,12 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
         {"domain": email_domain(email), "active": True},
     )
     if organization is None:
-        await verify_without_user(payload.password.get_secret_value())
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No company found for this email domain",
+        )
+    if organization.id is None:
+        raise RuntimeError("persisted organization is required")
 
     host = request.client.host if request.client else "unknown"
     attempts = await consume_login_attempt(organization, email, host)
@@ -149,22 +153,34 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
         )
 
     user = await User.find_one({"orgId": organization.id, "email": email})
-    password = payload.password.get_secret_value()
-    password_valid = (
-        await verify_password(user.password_hash, password)
-        if user is not None
-        else await verify_without_user(password)
-    )
-    if user is None or not password_valid:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    if user is None:
+        user = User(
+            orgId=organization.id,
+            email=email,
+            passwordHash=await unusable_password_hash(),
+            roles=[Role.EMPLOYEE],
+            active=False,
+        )
+        try:
+            await user.insert()
+        except DuplicateKeyError:
+            user = await User.find_one({"orgId": organization.id, "email": email})
+            if user is None:
+                raise RuntimeError("user lookup after duplicate failed") from None
+
+    if Role.ADMIN in user.roles:
+        supplied = payload.password.get_secret_value() if payload.password is not None else None
+        if supplied is None or not await verify_password(user.password_hash, supplied):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid credentials",
+            )
+
     if not user.active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account awaiting administrator approval",
         )
-
-    if password_needs_rehash(user.password_hash):
-        await user.set({"passwordHash": await hash_password(password)})
 
     await LoginAttempt.get_pymongo_collection().delete_one(
         {"orgId": organization.id, "attemptKey": attempt_key(organization, email, host)},
@@ -225,41 +241,6 @@ async def register(payload: RegisterInput, request: Request, response: Response)
     cookie, csrf_token = await create_session(organization, user, request.app.state.settings)
     set_session_cookies(request, response, cookie, csrf_token)
     return SessionView(user=user_view(user), csrf_cookie=CSRF_COOKIE)
-
-
-@router.post("/join", status_code=status.HTTP_201_CREATED)
-async def join(payload: JoinInput) -> dict[str, str]:
-    email = str(payload.email).casefold()
-    organization = await Organization.find_one(
-        {"domain": email_domain(email), "active": True},
-    )
-    if organization is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No company found for this email domain",
-        )
-    if organization.id is None:
-        raise RuntimeError("persisted organization is required")
-    if await User.find_one({"orgId": organization.id, "email": email}) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Account already exists",
-        )
-    user = User(
-        orgId=organization.id,
-        email=email,
-        passwordHash=await hash_password(payload.password.get_secret_value()),
-        roles=[Role.EMPLOYEE],
-        active=False,
-    )
-    try:
-        await user.insert()
-    except DuplicateKeyError as error:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Account already exists",
-        ) from error
-    return {"status": "pending"}
 
 
 @router.get("/session", response_model=SessionView, response_model_by_alias=True)

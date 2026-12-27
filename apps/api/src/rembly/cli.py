@@ -92,10 +92,10 @@ def main() -> None:
     args = parse_args()
     if args.command == "seed":
         password = os.environ.get("REMBLY_ADMIN_PASSWORD") or getpass.getpass(
-            "Initial administrator password: "
+            "Company administrator password: "
         )
         if len(password) < 12:
-            raise SystemExit("The initial password must contain at least 12 characters.")
+            raise SystemExit("The administrator password must contain at least 12 characters.")
         try:
             siren = validate_siren(args.siren.strip())
         except ValueError as error:

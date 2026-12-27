@@ -9,8 +9,7 @@ from rembly.admin.schemas import (
     TeamView,
 )
 from rembly.auth.dependencies import Admin, Authenticated, require_csrf
-from rembly.auth.passwords import hash_password
-from rembly.auth.router import user_view
+from rembly.auth.router import unusable_password_hash, user_view
 from rembly.auth.schemas import UserView
 from rembly.models.base import utc_now
 from rembly.models.organization import email_domain
@@ -57,7 +56,7 @@ async def create_user(payload: CreateUserInput, context: Admin) -> UserView:
     user = User(
         orgId=context.organization.id,
         email=str(payload.email).casefold(),
-        passwordHash=await hash_password(payload.password.get_secret_value()),
+        passwordHash=await unusable_password_hash(),
         roles=list(payload.roles),
         active=payload.active,
     )

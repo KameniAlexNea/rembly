@@ -34,19 +34,19 @@ async def create_company(
 async def login(
     client: httpx.AsyncClient,
     email: str,
-    password: str = "correct-password-123",
+    password: str | None = None,
 ) -> httpx.Response:
-    return await client.post(
-        "/auth/login",
-        json={"email": email, "password": password},
-    )
+    body: dict[str, str] = {"email": email}
+    if password is not None:
+        body["password"] = password
+    return await client.post("/auth/login", json=body)
 
 
 @pytest.mark.asyncio
 async def test_login_session_csrf_and_logout(auth_client: httpx.AsyncClient) -> None:
     _, user = await create_company("100000009", "admin@acme.example.com")
 
-    response = await login(auth_client, str(user.email))
+    response = await login(auth_client, str(user.email), "correct-password-123")
 
     assert response.status_code == 200
     assert response.json()["user"]["orgId"] == str(user.org_id)
@@ -73,7 +73,7 @@ async def test_login_session_csrf_and_logout(auth_client: httpx.AsyncClient) -> 
 async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> None:
     _, first = await create_company("200000008", "admin@alpha.example.com")
     _, second = await create_company("300000007", "admin@beta.example.com")
-    assert (await login(auth_client, str(first.email))).status_code == 200
+    assert (await login(auth_client, str(first.email), "correct-password-123")).status_code == 200
     csrf_cookie = auth_client.cookies.get("rembly_csrf")
     assert csrf_cookie
 
@@ -86,7 +86,6 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
         headers={"X-CSRF-Token": csrf_cookie},
         json={
             "email": "new@alpha.example.com",
-            "password": "long-enough-password",
             "roles": ["employee"],
             "orgId": str(second.org_id),
         },
@@ -110,7 +109,6 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
         headers={"X-CSRF-Token": csrf_cookie},
         json={
             "email": "outsider@other.example.com",
-            "password": "long-enough-password",
             "roles": ["employee"],
         },
     )
@@ -119,7 +117,7 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
     employee = User(
         orgId=first.org_id,
         email="employee@alpha.example.com",
-        passwordHash=await hash_password("employee-password-123"),
+        passwordHash=await hash_password("unused-password-123"),
         roles=[Role.EMPLOYEE],
     )
     await employee.insert()
@@ -128,24 +126,20 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
         headers={"X-CSRF-Token": csrf_cookie},
     )
     assert logout_response.status_code == 200
-    login_response = await login(
-        auth_client,
-        str(employee.email),
-        "employee-password-123",
-    )
+    login_response = await login(auth_client, str(employee.email))
     assert login_response.status_code == 200
     assert (await auth_client.get("/admin/users")).status_code == 403
 
 
 @pytest.mark.asyncio
 async def test_login_is_rate_limited(auth_client: httpx.AsyncClient) -> None:
-    _, user = await create_company("400000006", "admin@rate-limit.example.com")
+    await create_company("400000006", "admin@rate-limit.example.com")
 
     for _ in range(10):
-        response = await login(auth_client, str(user.email), "wrong")
-        assert response.status_code == 401
+        response = await login(auth_client, "pending@rate-limit.example.com")
+        assert response.status_code == 403
 
-    blocked = await login(auth_client, str(user.email), "wrong")
+    blocked = await login(auth_client, "pending@rate-limit.example.com")
     assert blocked.status_code == 429
 
 
@@ -163,3 +157,12 @@ async def test_database_rejects_unscoped_critical_documents(
                 "active": True,
             }
         )
+
+
+@pytest.mark.asyncio
+async def test_company_admin_requires_password(auth_client: httpx.AsyncClient) -> None:
+    _, admin = await create_company("500000005", "admin@owner.example.com")
+
+    assert (await login(auth_client, str(admin.email))).status_code == 401
+    assert (await login(auth_client, str(admin.email), "wrong-password")).status_code == 401
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
