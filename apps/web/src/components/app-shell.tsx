@@ -65,6 +65,7 @@ export function AppShell({
   onSelectTeam?: (teamId: string) => void;
   children: ReactNode;
 }) {
+  const isAdmin = user?.roles.includes("admin") ?? false;
   const navItems: Array<{ label: string; href?: string; active: boolean }> = [
     {
       label: messages.sidebarDashboard,
@@ -72,14 +73,18 @@ export function AppShell({
       active: activeNav === "dashboard",
     },
     { label: messages.sidebarExpenses, active: false },
-    { label: messages.sidebarTeams, active: false },
     { label: messages.sidebarReimbursements, active: false },
-    { label: messages.sidebarWorkspace, active: false },
-    {
-      label: messages.sidebarSettings,
-      href: `/${locale}/settings`,
-      active: activeNav === "settings",
-    },
+    ...(isAdmin
+      ? [
+          { label: messages.sidebarTeams, active: false },
+          { label: messages.sidebarWorkspace, active: false },
+          {
+            label: messages.sidebarSettings,
+            href: `/${locale}/settings`,
+            active: activeNav === "settings",
+          },
+        ]
+      : []),
   ];
 
   return (

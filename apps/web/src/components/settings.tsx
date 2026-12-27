@@ -56,7 +56,6 @@ type SettingsMessages = {
   sessionExpired: string;
   signIn: string;
   settingsSubtitle: string;
-  settingsAdminOnly: string;
   settingsBack: string;
   pendingApprovalsTitle: string;
   pendingApprovalLabel: string;
@@ -101,7 +100,7 @@ export function Settings({
   locale: "en" | "fr";
   messages: SettingsMessages;
 }) {
-  const [state, setState] = useState<"loading" | "ready" | "expired">("loading");
+  const [state, setState] = useState<"loading" | "ready" | "expired" | "redirecting">("loading");
   const [user, setUser] = useState<SessionUser | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -134,6 +133,11 @@ export function Settings({
         }
         const session = (await sessionResponse.json()) as { user: SessionUser };
         if (!active) return;
+        if (!session.user.roles.includes("admin")) {
+          setState("redirecting");
+          router.replace(`/${locale}/dashboard`);
+          return;
+        }
         setUser(session.user);
 
         const teamsResponse = await fetch(`${API_URL}/auth/teams`, {
@@ -143,18 +147,16 @@ export function Settings({
           setAvailableTeams((await teamsResponse.json()) as TeamOption[]);
         }
 
-        if (session.user.roles.includes("admin")) {
-          const [usersResponse, adminTeamsResponse] = await Promise.all([
-            fetch(`${API_URL}/admin/users`, { credentials: "include" }),
-            fetch(`${API_URL}/admin/teams`, { credentials: "include" }),
-          ]);
-          if (!active) return;
-          if (usersResponse.ok) {
-            setUsers((await usersResponse.json()) as AdminUser[]);
-          }
-          if (adminTeamsResponse.ok) {
-            setTeams((await adminTeamsResponse.json()) as Team[]);
-          }
+        const [usersResponse, adminTeamsResponse] = await Promise.all([
+          fetch(`${API_URL}/admin/users`, { credentials: "include" }),
+          fetch(`${API_URL}/admin/teams`, { credentials: "include" }),
+        ]);
+        if (!active) return;
+        if (usersResponse.ok) {
+          setUsers((await usersResponse.json()) as AdminUser[]);
+        }
+        if (adminTeamsResponse.ok) {
+          setTeams((await adminTeamsResponse.json()) as Team[]);
         }
         if (active) setState("ready");
       } catch {
@@ -291,7 +293,6 @@ export function Settings({
     }
   }
 
-  const isAdmin = user?.roles.includes("admin") ?? false;
   const pendingUsers = users.filter((member) => !member.active);
   const roleBadgeClass =
     "rounded-full bg-[var(--primary)]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[var(--primary)]";
@@ -342,13 +343,7 @@ export function Settings({
             </Link>
           </div>
 
-          {!isAdmin ? (
-            <div className="rounded-2xl border border-slate-200/70 bg-white p-6 text-sm text-slate-600 shadow-sm">
-              {messages.settingsAdminOnly}
-            </div>
-          ) : null}
-
-          {isAdmin && pendingUsers.length > 0 ? (
+          {pendingUsers.length > 0 ? (
             <section className="rounded-2xl border border-amber-200 bg-white p-6 shadow-sm">
               <h2 className="text-base font-bold text-slate-900">
                 {messages.pendingApprovalsTitle} ({pendingUsers.length})
@@ -387,8 +382,7 @@ export function Settings({
             </section>
           ) : null}
 
-          {isAdmin ? (
-            <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
+          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-base font-bold text-slate-900">{messages.teamsAndDepartments}</h2>
                 <button
@@ -457,7 +451,6 @@ export function Settings({
                 {messages.approvalFlowActive}
               </p>
             </section>
-          ) : null}
 
           {actionError ? (
             <p aria-live="polite" className="text-sm font-semibold text-red-700">
