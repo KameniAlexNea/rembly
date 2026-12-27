@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { Modal } from "@/components/modal";
 import { useSessionGuard } from "@/hooks/use-session-guard";
 import { apiFetch } from "@/utils/api";
 import { CURRENCIES, type Category, type ExpensePolicy, type MileageRate } from "@/utils/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const MEMBER_PAGE_SIZE = 20;
 
 type SessionUser = {
   id: string;
@@ -127,13 +129,23 @@ type SettingsMessages = {
   mileageRatePerKm: string;
   mileageRateAddFailed: string;
   noMileageRates: string;
-  roleMatrixTitle: string;
   roleMemberColumn: string;
+  memberSingular: string;
+  memberPlural: string;
+  memberSearchPlaceholder: string;
+  memberRoleFilter: string;
+  memberRoleFilterAll: string;
+  memberEmpty: string;
+  previousPage: string;
+  nextPage: string;
+  daysShort: string;
   roleMatrixHint: string;
   roleAdminHint: string;
   roleReviewerHint: string;
   roleEmployeeHint: string;
   roleRequired: string;
+  actions: string;
+  close: string;
   requiresReceipt: string;
   maxAmount: string;
   noCategories: string;
@@ -225,6 +237,9 @@ export function Settings({
   const [editRateName, setEditRateName] = useState("");
   const [editRatePerKm, setEditRatePerKm] = useState("");
   const [rateBusyId, setRateBusyId] = useState<string | null>(null);
+  const [memberSearch, setMemberSearch] = useState("");
+  const [memberRoleFilter, setMemberRoleFilter] = useState("all");
+  const [memberPage, setMemberPage] = useState(1);
   const [policyMemberId, setPolicyMemberId] = useState<string | null>(null);
   const [policyLimit, setPolicyLimit] = useState("");
   const [policyPeriodDays, setPolicyPeriodDays] = useState("");
@@ -711,6 +726,35 @@ export function Settings({
 
   const pendingUsers = users.filter((member) => !member.active);
   const activeUsers = users.filter((member) => member.active);
+  const memberQuery = memberSearch.trim().toLocaleLowerCase();
+  const filteredMembers = activeUsers.filter((member) => {
+    const matchesSearch =
+      memberQuery.length === 0 || member.email.toLocaleLowerCase().includes(memberQuery);
+    const matchesRole =
+      memberRoleFilter === "all" || member.roles.includes(memberRoleFilter);
+    return matchesSearch && matchesRole;
+  });
+  const memberPageCount = Math.max(1, Math.ceil(filteredMembers.length / MEMBER_PAGE_SIZE));
+  const currentMemberPage = Math.min(memberPage, memberPageCount);
+  const memberRangeStart =
+    filteredMembers.length === 0 ? 0 : (currentMemberPage - 1) * MEMBER_PAGE_SIZE + 1;
+  const memberRangeEnd = Math.min(
+    currentMemberPage * MEMBER_PAGE_SIZE,
+    filteredMembers.length,
+  );
+  const pagedMembers = filteredMembers.slice(
+    (currentMemberPage - 1) * MEMBER_PAGE_SIZE,
+    currentMemberPage * MEMBER_PAGE_SIZE,
+  );
+  const policyMember = activeUsers.find((member) => member.id === policyMemberId) ?? null;
+  const roleToggleClass = (active: boolean, locked: boolean) =>
+    `h-7 w-9 rounded-lg border text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+      active
+        ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+        : `border-slate-200 bg-white text-slate-400 ${
+            locked ? "" : "hover:border-[var(--primary)] hover:text-[var(--primary)]"
+          }`
+    }`;
   const roleBadgeClass =
     "rounded-full bg-[var(--primary)]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[var(--primary)]";
 
@@ -800,184 +844,191 @@ export function Settings({
           ) : null}
 
           <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
-            <h2 className="text-base font-bold text-slate-900">{messages.membersTitle}</h2>
-            <ul className="mt-4 divide-y divide-slate-100">
-              {activeUsers.map((member) => {
-                const isAdminMember = member.roles.includes("admin");
-                const policySummary: string[] = [];
-                if (member.spendingLimit && member.spendingPeriodDays) {
-                  policySummary.push(
-                    `${messages.spendingLimit} : ${member.spendingLimit} / ${member.spendingPeriodDays} j`,
-                  );
-                }
-                if (member.allowedCategoryIds && member.allowedCategoryIds.length > 0) {
-                  policySummary.push(
-                    `${messages.allowedCategories} : ${member.allowedCategoryIds.length}`,
-                  );
-                }
-                return (
-                  <li className="py-3" key={member.id}>
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--primary)]/10 text-[10px] font-bold text-[var(--primary)]">
-                          {initials(member.email)}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-800">
-                            {member.email}
-                          </p>
-                          <div className="mt-1 flex flex-wrap gap-1.5">
-                            {member.roles.map((role) => (
-                              <span className={roleBadgeClass} key={role}>
-                                {roleLabel(role, messages)}
-                              </span>
-                            ))}
-                          </div>
-                          {policySummary.length > 0 ? (
-                            <p className="mt-1 text-[11px] text-slate-400">
-                              {policySummary.join(" · ")}
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  {messages.membersTitle}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  {activeUsers.length}{" "}
+                  {activeUsers.length === 1 ? messages.memberSingular : messages.memberPlural}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  aria-label={messages.memberSearchPlaceholder}
+                  className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  onChange={(event) => {
+                    setMemberSearch(event.target.value);
+                    setMemberPage(1);
+                  }}
+                  placeholder={messages.memberSearchPlaceholder}
+                  type="search"
+                  value={memberSearch}
+                />
+                <select
+                  aria-label={messages.memberRoleFilter}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  onChange={(event) => {
+                    setMemberRoleFilter(event.target.value);
+                    setMemberPage(1);
+                  }}
+                  value={memberRoleFilter}
+                >
+                  <option value="all">{messages.memberRoleFilterAll}</option>
+                  <option value="admin">{messages.roleAdmin}</option>
+                  <option value="reviewer">{messages.roleReviewer}</option>
+                  <option value="employee">{messages.roleEmployee}</option>
+                </select>
+              </div>
+            </div>
+            <p className="mt-3 text-xs text-slate-500">{messages.roleMatrixHint}</p>
+            {policyFeedbackId ? (
+              <p aria-live="polite" className="mt-2 text-xs font-semibold text-[var(--primary)]">
+                {messages.memberPolicySaved}
+              </p>
+            ) : null}
+            {filteredMembers.length === 0 ? (
+              <p className="mt-6 text-sm text-slate-500">{messages.memberEmpty}</p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="border-b border-slate-200 align-top">
+                    <tr>
+                      <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        {messages.roleMemberColumn}
+                      </th>
+                      {[
+                        [messages.roleAdmin, messages.roleAdminHint],
+                        [messages.roleReviewer, messages.roleReviewerHint],
+                        [messages.roleEmployee, messages.roleEmployeeHint],
+                      ].map(([label, hint]) => (
+                        <th className="w-40 px-3 py-2 text-center" key={label}>
+                          <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                            {label}
+                          </span>
+                          <span className="mt-0.5 block text-[10px] font-normal leading-snug text-slate-400">
+                            {hint}
+                          </span>
+                        </th>
+                      ))}
+                      <th className="w-28 px-3 py-2 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        {messages.actions}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-600">
+                    {pagedMembers.map((member) => {
+                      const isAdminMember = member.roles.includes("admin");
+                      const policySummary: string[] = [];
+                      if (member.spendingLimit && member.spendingPeriodDays) {
+                        policySummary.push(
+                          `${member.spendingLimit} / ${member.spendingPeriodDays} ${messages.daysShort}`,
+                        );
+                      }
+                      if (member.allowedCategoryIds && member.allowedCategoryIds.length > 0) {
+                        policySummary.push(
+                          `${messages.allowedCategories} : ${member.allowedCategoryIds.length}`,
+                        );
+                      }
+                      return (
+                        <tr key={member.id}>
+                          <td className="px-3 py-2">
+                            <p className="truncate font-medium text-slate-700">
+                              {member.email}
                             </p>
-                          ) : null}
-                        </div>
-                      </div>
-                      {isAdminMember ? null : (
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
-                            onClick={() =>
-                              policyMemberId === member.id
-                                ? setPolicyMemberId(null)
-                                : startEditPolicy(member)
-                            }
-                            type="button"
-                          >
-                            {messages.memberPolicy}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    {policyFeedbackId === member.id ? (
-                      <p className="mt-2 text-[11px] font-semibold text-[var(--primary)]">
-                        {messages.memberPolicySaved}
-                      </p>
-                    ) : null}
-                    {policyMemberId === member.id ? (
-                      <form
-                        className="mt-3 space-y-3 rounded-xl bg-slate-50 p-3"
-                        onSubmit={(event) => saveMemberPolicy(event, member.id)}
-                      >
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <label className="block text-xs font-semibold text-slate-600">
-                            {messages.spendingLimit}
-                            <input
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
-                              inputMode="decimal"
-                              onChange={(event) => setPolicyLimit(event.target.value)}
-                              placeholder="0.00"
-                              value={policyLimit}
-                            />
-                          </label>
-                          <label className="block text-xs font-semibold text-slate-600">
-                            {messages.spendingPeriodDays}
-                            <input
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
-                              max={366}
-                              min={1}
-                              onChange={(event) => setPolicyPeriodDays(event.target.value)}
-                              type="number"
-                              value={policyPeriodDays}
-                            />
-                          </label>
-                        </div>
-                        <div>
-                          <p className="text-xs font-semibold text-slate-600">
-                            {messages.allowedCategories}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {messages.allowedCategoriesHint}
-                          </p>
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            {categories.map((category) => {
-                              const selected = policyCategories.includes(category.id);
-                              return (
+                            {policySummary.length > 0 ? (
+                              <p className="mt-0.5 text-[11px] text-slate-400">
+                                {policySummary.join(" · ")}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <span
+                              className={`inline-grid h-7 w-9 place-items-center rounded-lg border text-xs font-bold ${
+                                isAdminMember
+                                  ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                                  : "border-slate-200 bg-white text-slate-300"
+                              }`}
+                            >
+                              {isAdminMember ? "✓" : "—"}
+                            </span>
+                          </td>
+                          {(["reviewer", "employee"] as const).map((role) => {
+                            const hasRole = member.roles.includes(role);
+                            const otherRole = role === "reviewer" ? "employee" : "reviewer";
+                            const keepsLastRole =
+                              hasRole &&
+                              !member.roles.includes(otherRole) &&
+                              !isAdminMember;
+                            return (
+                              <td className="px-3 py-2 text-center" key={role}>
                                 <button
-                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
-                                    selected
-                                      ? "border-[var(--primary)] bg-[var(--primary)] text-white"
-                                      : "border-slate-200 bg-white text-slate-600"
-                                  }`}
-                                  key={category.id}
-                                  onClick={() =>
-                                    setPolicyCategories((current) =>
-                                      selected
-                                        ? current.filter((id) => id !== category.id)
-                                        : [...current, category.id],
-                                    )
+                                  aria-label={`${member.email} · ${roleLabel(role, messages)}`}
+                                  aria-pressed={hasRole}
+                                  className={roleToggleClass(
+                                    hasRole,
+                                    isAdminMember || keepsLastRole,
+                                  )}
+                                  disabled={
+                                    isAdminMember ||
+                                    keepsLastRole ||
+                                    roleBusyId === member.id
                                   }
+                                  onClick={() => toggleRole(member, role)}
+                                  title={keepsLastRole ? messages.roleRequired : undefined}
                                   type="button"
                                 >
-                                  {category.name}
+                                  {hasRole ? "✓" : "—"}
                                 </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <label className="block text-xs font-semibold text-slate-600">
-                            {messages.foreignCurrencyMode}
-                            <select
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
-                              onChange={(event) =>
-                                setMemberPolicyForeign(
-                                  event.target.value as "inherit" | "allow" | "block",
-                                )
-                              }
-                              value={memberPolicyForeign}
-                            >
-                              <option value="inherit">{messages.modeInherit}</option>
-                              <option value="allow">{messages.modeAllow}</option>
-                              <option value="block">{messages.modeBlock}</option>
-                            </select>
-                          </label>
-                          <label className="block text-xs font-semibold text-slate-600">
-                            {messages.internationalMode}
-                            <select
-                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
-                              onChange={(event) =>
-                                setMemberPolicyInternational(
-                                  event.target.value as "inherit" | "allow" | "block",
-                                )
-                              }
-                              value={memberPolicyInternational}
-                            >
-                              <option value="inherit">{messages.modeInherit}</option>
-                              <option value="allow">{messages.modeAllow}</option>
-                              <option value="block">{messages.modeBlock}</option>
-                            </select>
-                          </label>
-                        </div>
-                        <div className="flex justify-end gap-2">
-                          <button
-                            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
-                            onClick={() => setPolicyMemberId(null)}
-                            type="button"
-                          >
-                            {messages.cancel}
-                          </button>
-                          <button
-                            className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
-                            disabled={memberPolicyBusy}
-                            type="submit"
-                          >
-                            {memberPolicyBusy ? messages.saving : messages.save}
-                          </button>
-                        </div>
-                      </form>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
+                              </td>
+                            );
+                          })}
+                          <td className="px-3 py-2 text-right">
+                            {isAdminMember ? (
+                              <span className="text-slate-300">—</span>
+                            ) : (
+                              <button
+                                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                                onClick={() => startEditPolicy(member)}
+                                type="button"
+                              >
+                                {messages.memberPolicy}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {filteredMembers.length > MEMBER_PAGE_SIZE ? (
+              <div className="mt-4 flex items-center justify-between gap-3 text-xs text-slate-500">
+                <span>
+                  {memberRangeStart}–{memberRangeEnd} / {filteredMembers.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-50"
+                    disabled={currentMemberPage <= 1}
+                    onClick={() => setMemberPage(currentMemberPage - 1)}
+                    type="button"
+                  >
+                    {messages.previousPage}
+                  </button>
+                  <button
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-50"
+                    disabled={currentMemberPage >= memberPageCount}
+                    onClick={() => setMemberPage(currentMemberPage + 1)}
+                    type="button"
+                  >
+                    {messages.nextPage}
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </section>
 
           <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
@@ -1486,98 +1537,126 @@ export function Settings({
             )}
           </section>
 
-          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
-            <h2 className="text-base font-bold text-slate-900">{messages.roleMatrixTitle}</h2>
-            <p className="mt-1 text-xs text-slate-500">{messages.roleMatrixHint}</p>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
-                <thead className="border-b border-slate-200 align-top">
-                  <tr>
-                    <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      {messages.roleMemberColumn}
-                    </th>
-                    {[
-                      [messages.roleAdmin, messages.roleAdminHint],
-                      [messages.roleReviewer, messages.roleReviewerHint],
-                      [messages.roleEmployee, messages.roleEmployeeHint],
-                    ].map(([label, hint]) => (
-                      <th className="w-44 px-3 py-2 text-center" key={label}>
-                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                          {label}
-                        </span>
-                        <span className="mt-0.5 block text-[10px] font-normal leading-snug text-slate-400">
-                          {hint}
-                        </span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-600">
-                  {activeUsers.map((member) => {
-                    const isAdminMember = member.roles.includes("admin");
-                    const toggleClass = (active: boolean, locked: boolean) =>
-                      `h-7 w-9 rounded-lg border text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                        active
-                          ? "border-[var(--primary)] bg-[var(--primary)] text-white"
-                          : `border-slate-200 bg-white text-slate-400 ${
-                              locked
-                                ? ""
-                                : "hover:border-[var(--primary)] hover:text-[var(--primary)]"
-                            }`
-                      }`;
-                    return (
-                      <tr key={member.id}>
-                        <td className="px-3 py-2 font-medium text-slate-700">
-                          {member.email}
-                        </td>
-                        <td className="px-3 py-2 text-center">
-                          <span
-                            className={`inline-grid h-7 w-9 place-items-center rounded-lg border text-xs font-bold ${
-                              isAdminMember
-                                ? "border-[var(--primary)] bg-[var(--primary)] text-white"
-                                : "border-slate-200 bg-white text-slate-300"
-                            }`}
-                          >
-                            {isAdminMember ? "✓" : "—"}
-                          </span>
-                        </td>
-                        {(["reviewer", "employee"] as const).map((role) => {
-                          const hasRole = member.roles.includes(role);
-                          const otherRole = role === "reviewer" ? "employee" : "reviewer";
-                          const keepsLastRole =
-                            hasRole &&
-                            !member.roles.includes(otherRole) &&
-                            !isAdminMember;
-                          return (
-                            <td className="px-3 py-2 text-center" key={role}>
-                              <button
-                                aria-label={`${member.email} · ${roleLabel(role, messages)}`}
-                                aria-pressed={hasRole}
-                                className={toggleClass(
-                                  hasRole,
-                                  isAdminMember || keepsLastRole,
-                                )}
-                                disabled={
-                                  isAdminMember ||
-                                  keepsLastRole ||
-                                  roleBusyId === member.id
-                                }
-                                onClick={() => toggleRole(member, role)}
-                                title={keepsLastRole ? messages.roleRequired : undefined}
-                                type="button"
-                              >
-                                {hasRole ? "✓" : "—"}
-                              </button>
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          {policyMember ? (
+            <Modal
+              closeLabel={messages.close}
+              onClose={() => setPolicyMemberId(null)}
+              size="lg"
+              title={`${messages.memberPolicy} · ${policyMember.email}`}
+            >
+              <form
+                className="space-y-3"
+                onSubmit={(event) => saveMemberPolicy(event, policyMember.id)}
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {messages.spendingLimit}
+                    <input
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                      inputMode="decimal"
+                      onChange={(event) => setPolicyLimit(event.target.value)}
+                      placeholder="0.00"
+                      value={policyLimit}
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {messages.spendingPeriodDays}
+                    <input
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                      max={366}
+                      min={1}
+                      onChange={(event) => setPolicyPeriodDays(event.target.value)}
+                      type="number"
+                      value={policyPeriodDays}
+                    />
+                  </label>
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-slate-600">
+                    {messages.allowedCategories}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {messages.allowedCategoriesHint}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {categories.map((category) => {
+                      const selected = policyCategories.includes(category.id);
+                      return (
+                        <button
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                            selected
+                              ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                              : "border-slate-200 bg-white text-slate-600"
+                          }`}
+                          key={category.id}
+                          onClick={() =>
+                            setPolicyCategories((current) =>
+                              selected
+                                ? current.filter((id) => id !== category.id)
+                                : [...current, category.id],
+                            )
+                          }
+                          type="button"
+                        >
+                          {category.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {messages.foreignCurrencyMode}
+                    <select
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                      onChange={(event) =>
+                        setMemberPolicyForeign(
+                          event.target.value as "inherit" | "allow" | "block",
+                        )
+                      }
+                      value={memberPolicyForeign}
+                    >
+                      <option value="inherit">{messages.modeInherit}</option>
+                      <option value="allow">{messages.modeAllow}</option>
+                      <option value="block">{messages.modeBlock}</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {messages.internationalMode}
+                    <select
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                      onChange={(event) =>
+                        setMemberPolicyInternational(
+                          event.target.value as "inherit" | "allow" | "block",
+                        )
+                      }
+                      value={memberPolicyInternational}
+                    >
+                      <option value="inherit">{messages.modeInherit}</option>
+                      <option value="allow">{messages.modeAllow}</option>
+                      <option value="block">{messages.modeBlock}</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                    onClick={() => setPolicyMemberId(null)}
+                    type="button"
+                  >
+                    {messages.cancel}
+                  </button>
+                  <button
+                    className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                    disabled={memberPolicyBusy}
+                    type="submit"
+                  >
+                    {memberPolicyBusy ? messages.saving : messages.save}
+                  </button>
+                </div>
+              </form>
+            </Modal>
+          ) : null}
 
           {actionError ? (
             <p aria-live="polite" className="text-sm font-semibold text-red-700">
