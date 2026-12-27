@@ -42,13 +42,13 @@ The operational authentication collections store only an opaque-session token di
 
 The collections have distinct responsibilities:
 
-- `organizations` owns tenant settings, locale, retention, and provider selection.
+- `organizations` owns tenant settings, locale, retention, provider selection, and the expense policy (default currency, company country, foreign-currency and international-expense allowances).
 - `users` stores normalized email, password hash, active state, roles, and team relationships.
 - `teams` defines employee membership and manager relationships.
 - `categories` contains the name, the administrator-written automatic categorization description, maximum amount, receipt requirement, and active flag.
 - `receipts` references a GridFS file with owner, detected media type, size, SHA-256 digest, and the last extraction result.
 - `field_definitions` drives generated forms with localized labels, type, options, visibility, required flag, order, and active state.
-- `expenses` contains status, owner/team, category, currency/rate/converted amount/taxes, configurable `custom`, file references, warnings, and revision metadata.
+- `expenses` contains status, owner/team, category, currency/rate/converted amount/taxes, expense country, configurable `custom`, file references, warnings, and revision metadata.
 - `files` contains a GridFS reference, owner, detected media type, size, pages, SHA-256 digest, and retention state.
 - `extractions` keeps raw validated model output and metrics separate from human-confirmed expense values.
 - `llm_providers` references only instance-allow-listed provider definitions.
