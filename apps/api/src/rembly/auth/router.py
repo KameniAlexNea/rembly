@@ -8,7 +8,14 @@ from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.dependencies import Authenticated, require_csrf
 from rembly.auth.passwords import hash_password, verify_password
-from rembly.auth.schemas import LoginInput, RegisterInput, SessionView, UserView
+from rembly.auth.schemas import (
+    LoginInput,
+    RegisterInput,
+    SelectTeamInput,
+    SessionView,
+    TeamOption,
+    UserView,
+)
 from rembly.auth.sessions import (
     CSRF_COOKIE,
     SESSION_COOKIE,
@@ -252,6 +259,59 @@ async def register(payload: RegisterInput, request: Request, response: Response)
     cookie, csrf_token = await create_session(organization, user, request.app.state.settings)
     set_session_cookies(request, response, cookie, csrf_token)
     return SessionView(user=user_view(user), csrf_cookie=CSRF_COOKIE)
+
+
+@router.get("/teams", response_model=list[TeamOption])
+async def list_company_teams(context: Authenticated) -> list[TeamOption]:
+    teams = (
+        await Team.find({"orgId": context.organization.id, "active": True})
+        .sort("+name")
+        .to_list()
+    )
+    selected_ids = set(context.user.team_ids)
+    return [
+        TeamOption(id=str(team.id), name=team.name, selected=team.id in selected_ids)
+        for team in teams
+        if team.id is not None
+    ]
+
+
+@router.post("/team", dependencies=[Depends(require_csrf)])
+async def select_team(payload: SelectTeamInput, context: Authenticated) -> dict[str, str]:
+    if context.organization.id is None or context.user.id is None:
+        raise RuntimeError("persisted organization and user are required")
+    team = await Team.find_one(
+        {
+            "_id": payload.team_id,
+            "orgId": context.organization.id,
+            "active": True,
+        }
+    )
+    if team is None or team.id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found")
+
+    teams = await Team.find({"orgId": context.organization.id, "active": True}).to_list()
+    for other in teams:
+        if other.id is None or other.id == team.id:
+            continue
+        if context.user.id in other.member_ids:
+            await other.set(
+                {
+                    "memberIds": [
+                        member_id for member_id in other.member_ids if member_id != context.user.id
+                    ],
+                    "updatedAt": utc_now(),
+                }
+            )
+    if context.user.id not in team.member_ids:
+        await team.set(
+            {
+                "memberIds": [*team.member_ids, context.user.id],
+                "updatedAt": utc_now(),
+            }
+        )
+    await context.user.set({"teamIds": [team.id], "updatedAt": utc_now()})
+    return {"teamId": str(team.id)}
 
 
 @router.get("/session", response_model=SessionView, response_model_by_alias=True)

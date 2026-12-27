@@ -1,5 +1,6 @@
 from typing import Literal
 
+from beanie import PydanticObjectId
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic.networks import EmailStr
 
@@ -14,6 +15,16 @@ class StrictInput(BaseModel):
 class LoginInput(StrictInput):
     email: EmailStr
     password: SecretStr = Field(min_length=12, max_length=1024)
+
+
+class SelectTeamInput(StrictInput):
+    team_id: PydanticObjectId = Field(alias="teamId")
+
+
+class TeamOption(BaseModel):
+    id: str
+    name: str
+    selected: bool = False
 
 
 class RegisterInput(StrictInput):
