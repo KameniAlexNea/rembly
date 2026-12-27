@@ -5,18 +5,58 @@ import { useRouter } from "next/navigation";
 
 type RegisterOrganizationMessages = {
   organizationName: string;
+  companyPlaceholder: string;
   siren: string;
+  sirenPlaceholder: string;
   sirenHint: string;
   domain: string;
   domainHint: string;
   adminEmail: string;
+  adminEmailPlaceholder: string;
   password: string;
   passwordHint: string;
   createAccount: string;
   creatingAccount: string;
   organizationTaken: string;
+  publicDomain: string;
+  registerTerms: string;
   registrationFailed: string;
 };
+
+const PUBLIC_EMAIL_PROVIDER_LABELS = new Set([
+  "aol",
+  "fastmail",
+  "gmail",
+  "googlemail",
+  "gmx",
+  "hey",
+  "hotmail",
+  "icloud",
+  "live",
+  "mail",
+  "msn",
+  "outlook",
+  "proton",
+  "protonmail",
+  "tuta",
+  "tutanota",
+  "yahoo",
+  "yandex",
+  "ymail",
+]);
+
+function isPublicEmailDomain(domain: string) {
+  const normalized = domain.trim().toLowerCase().replace(/^@/, "");
+  return PUBLIC_EMAIL_PROVIDER_LABELS.has(normalized.split(".")[0] ?? "");
+}
+
+function FieldIcon({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
+      {children}
+    </span>
+  );
+}
 
 export function RegisterOrganizationForm({
   locale,
@@ -31,9 +71,14 @@ export function RegisterOrganizationForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSubmitting(true);
     setError(null);
     const values = new FormData(event.currentTarget);
+    const domain = String(values.get("domain") ?? "");
+    if (isPublicEmailDomain(domain)) {
+      setError(messages.publicDomain);
+      return;
+    }
+    setSubmitting(true);
 
     try {
       const response = await fetch(
@@ -44,7 +89,7 @@ export function RegisterOrganizationForm({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             siren: values.get("siren"),
-            domain: values.get("domain"),
+            domain,
             organizationName: values.get("organizationName"),
             email: values.get("email"),
             password: values.get("password"),
@@ -65,92 +110,148 @@ export function RegisterOrganizationForm({
     }
   }
 
+  const inputClass =
+    "w-full rounded-lg border border-slate-300 bg-slate-50/40 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[var(--primary)] focus:bg-white focus:outline-none";
+
   return (
-    <form className="mt-8 space-y-5" onSubmit={submit}>
+    <form className="mt-7 space-y-4" onSubmit={submit}>
       <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="organizationName">
+        <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="organizationName">
           {messages.organizationName}
         </label>
-        <input
-          className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="organizationName"
-          name="organizationName"
-          autoComplete="organization"
-          maxLength={120}
-          required
-        />
+        <div className="relative">
+          <FieldIcon>
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+              <path d="M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16M15 9h4a1 1 0 0 1 1 1v11M8 8h3M8 12h3M8 16h3M2 21h20" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </FieldIcon>
+          <input
+            className={inputClass}
+            id="organizationName"
+            name="organizationName"
+            autoComplete="organization"
+            maxLength={120}
+            placeholder={messages.companyPlaceholder}
+            required
+          />
+        </div>
       </div>
       <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="siren">
+        <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="siren">
           {messages.siren}
         </label>
-        <input
-          className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="siren"
-          name="siren"
-          autoComplete="off"
-          inputMode="numeric"
-          maxLength={9}
-          minLength={9}
-          pattern="[0-9]{9}"
-          required
-        />
-        <p className="mt-2 text-xs text-[var(--text)]/60">{messages.sirenHint}</p>
+        <div className="relative">
+          <FieldIcon>
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+              <path d="M5 9h14M5 15h14M9 4 7 20M17 4l-2 16" strokeLinecap="round" />
+            </svg>
+          </FieldIcon>
+          <input
+            className={inputClass}
+            id="siren"
+            name="siren"
+            autoComplete="off"
+            inputMode="numeric"
+            maxLength={9}
+            minLength={9}
+            pattern="[0-9]{9}"
+            placeholder={messages.sirenPlaceholder}
+            required
+          />
+        </div>
+        <p className="mt-1.5 text-[11px] text-slate-500">{messages.sirenHint}</p>
       </div>
       <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="domain">
+        <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="domain">
           {messages.domain}
         </label>
-        <input
-          className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="domain"
-          name="domain"
-          autoCapitalize="none"
-          maxLength={253}
-          pattern="[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)+"
-          placeholder="acme.com"
-          required
-        />
-        <p className="mt-2 text-xs text-[var(--text)]/60">{messages.domainHint}</p>
+        <div className="relative">
+          <FieldIcon>
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z" />
+            </svg>
+          </FieldIcon>
+          <input
+            className={inputClass}
+            id="domain"
+            name="domain"
+            autoCapitalize="none"
+            maxLength={253}
+            pattern="[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)+"
+            placeholder="acme.com"
+            required
+          />
+        </div>
+        <p className="mt-1.5 text-[11px] text-slate-500">{messages.domainHint}</p>
       </div>
       <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="email">
+        <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="email">
           {messages.adminEmail}
         </label>
-        <input
-          className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="email"
-          name="email"
-          type="email"
-          autoComplete="username"
-          required
-        />
+        <div className="relative">
+          <FieldIcon>
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+              <rect height="14" rx="2" width="18" x="3" y="5" />
+              <path d="m3.5 7 8.5 6 8.5-6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </FieldIcon>
+          <input
+            className={inputClass}
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="username"
+            placeholder={messages.adminEmailPlaceholder}
+            required
+          />
+        </div>
       </div>
       <div>
-        <label className="mb-2 block text-sm font-semibold" htmlFor="password">
+        <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="password">
           {messages.password}
         </label>
-        <input
-          className="w-full rounded-xl border border-[var(--dark)]/20 bg-white px-4 py-3"
-          id="password"
-          name="password"
-          type="password"
-          autoComplete="new-password"
-          maxLength={1024}
-          minLength={12}
-          required
-        />
-        <p className="mt-2 text-xs text-[var(--text)]/60">{messages.passwordHint}</p>
+        <div className="relative">
+          <FieldIcon>
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+              <rect height="10" rx="2" width="16" x="4" y="10" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3" strokeLinecap="round" />
+            </svg>
+          </FieldIcon>
+          <input
+            className={inputClass}
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="new-password"
+            maxLength={1024}
+            minLength={12}
+            required
+          />
+        </div>
+        <p className="mt-1.5 text-[11px] text-slate-500">{messages.passwordHint}</p>
       </div>
-      <div aria-live="polite" className="min-h-6 text-sm font-semibold text-red-700">
+      <label className="flex items-start gap-2.5 pt-1 text-[11px] leading-4 text-slate-600">
+        <input
+          className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 accent-[var(--primary)]"
+          name="terms"
+          required
+          type="checkbox"
+        />
+        <span>{messages.registerTerms}</span>
+      </label>
+      <div aria-live="polite" className="min-h-5 text-xs font-semibold text-red-700">
         {error}
       </div>
       <button
-        className="w-full rounded-xl bg-[var(--primary)] px-5 py-3 font-bold text-white disabled:cursor-wait disabled:opacity-60"
+        className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--primary)] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:brightness-110 disabled:cursor-wait disabled:opacity-60"
         disabled={submitting}
         type="submit"
       >
         {submitting ? messages.creatingAccount : messages.createAccount}
+        <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <path d="M5 12h14m-6-6 6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
     </form>
   );
