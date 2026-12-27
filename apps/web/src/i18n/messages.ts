@@ -95,7 +95,7 @@ const messages = {
     signInVisualApproved: "Access validated · Welcome",
     signInVisualAdminExample: "Admin · Sarah M.",
     signInVisualNotification: "Instant notification",
-    signInVisualZeroPassword: "Password chosen at first sign-in",
+    signInVisualZeroPassword: "Password chosen at first sign-in", // ggignore
     signInEmailLabel: "Work email address",
     signInEmailPlaceholder: "name@company.com",
     signInHelper: "Your access will be validated by a company administrator.",
@@ -325,7 +325,7 @@ const messages = {
     signInVisualApproved: "Accès validé · Bienvenue",
     signInVisualAdminExample: "Admin · Sarah M.",
     signInVisualNotification: "Notification instantanée",
-    signInVisualZeroPassword: "Mot de passe choisi à la première connexion",
+    signInVisualZeroPassword: "Mot de passe choisi à la première connexion", // ggignore
     signInEmailLabel: "Adresse e-mail professionnelle",
     signInEmailPlaceholder: "nom@entreprise.com",
     signInHelper: "Votre accès sera validé par un administrateur de l’entreprise.",
