@@ -366,3 +366,244 @@ async def test_admin_edits_category_config(auth_client: httpx.AsyncClient) -> No
         json={"maxAmount": "10.00"},
     )
     assert forbidden.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_editing_and_submitting_an_expense(auth_client: httpx.AsyncClient) -> None:
+    organization, admin = await create_company("900000019", "admin@submit.example.com")
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
+    admin_csrf = auth_client.cookies.get("rembly_csrf")
+    assert admin_csrf
+    category = (
+        await auth_client.post(
+            "/admin/categories",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"name": "Travel"},
+        )
+    ).json()
+    await auth_client.post("/auth/logout", headers={"X-CSRF-Token": admin_csrf})
+
+    await register_employee(
+        auth_client,
+        organization,
+        str(admin.email),
+        "employee@submit.example.com",
+    )
+    assert (
+        await login(auth_client, "employee@submit.example.com", "employee-password-123")
+    ).status_code == 200
+    csrf_cookie = auth_client.cookies.get("rembly_csrf")
+    assert csrf_cookie
+
+    created = await auth_client.post(
+        "/expenses",
+        headers={"X-CSRF-Token": csrf_cookie},
+        json={
+            "title": "Train",
+            "date": "2026-12-20",
+            "categoryId": category["id"],
+            "amount": "10.00",
+            "description": "Ticket",
+        },
+    )
+    assert created.status_code == 201
+    expense_id = created.json()["id"]
+
+    edited = await auth_client.patch(
+        f"/expenses/{expense_id}",
+        headers={"X-CSRF-Token": csrf_cookie},
+        json={
+            "title": "Train to Paris",
+            "date": "2026-12-21",
+            "categoryId": category["id"],
+            "description": "Ticket",
+            "budgetId": None,
+            "amount": "12.00",
+            "currency": "EUR",
+            "country": "FR",
+            "receiptId": None,
+        },
+    )
+    assert edited.status_code == 200
+    assert edited.json()["title"] == "Train to Paris"
+    assert edited.json()["amount"] == "12.00"
+
+    submitted = await auth_client.post(
+        f"/expenses/{expense_id}/submit",
+        headers={"X-CSRF-Token": csrf_cookie},
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["status"] == "submitted"
+    report_id = submitted.json()["reportId"]
+    assert report_id is not None
+
+    reports = await auth_client.get("/reports")
+    assert reports.status_code == 200
+    assert len(reports.json()) == 1
+    assert reports.json()[0]["id"] == report_id
+    assert reports.json()[0]["title"] == "Expense report 21/12/2026"
+    assert reports.json()[0]["status"] == "submitted"
+    assert reports.json()[0]["periodStart"] == "2026-12-21"
+    assert reports.json()[0]["expenseCount"] == 1
+
+    again = await auth_client.post(
+        f"/expenses/{expense_id}/submit",
+        headers={"X-CSRF-Token": csrf_cookie},
+    )
+    assert again.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_submitting_an_expense_joins_its_draft_report(auth_client: httpx.AsyncClient) -> None:
+    organization, admin = await create_company("900000027", "admin@group.example.com")
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
+    admin_csrf = auth_client.cookies.get("rembly_csrf")
+    assert admin_csrf
+    category = (
+        await auth_client.post(
+            "/admin/categories",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"name": "Travel"},
+        )
+    ).json()
+    await auth_client.post("/auth/logout", headers={"X-CSRF-Token": admin_csrf})
+
+    await register_employee(
+        auth_client,
+        organization,
+        str(admin.email),
+        "employee@group.example.com",
+    )
+    assert (
+        await login(auth_client, "employee@group.example.com", "employee-password-123")
+    ).status_code == 200
+    csrf_cookie = auth_client.cookies.get("rembly_csrf")
+    assert csrf_cookie
+    report = (
+        await auth_client.post(
+            "/reports",
+            headers={"X-CSRF-Token": csrf_cookie},
+            json={"title": "Trip", "description": "Two expenses"},
+        )
+    ).json()
+    expense_ids: list[str] = []
+    for title in ("Train", "Hotel"):
+        created = await auth_client.post(
+            "/expenses",
+            headers={"X-CSRF-Token": csrf_cookie},
+            json={
+                "title": title,
+                "date": "2026-12-20",
+                "categoryId": category["id"],
+                "amount": "20.00",
+            },
+        )
+        assert created.status_code == 201
+        expense_ids.append(created.json()["id"])
+        attached = await auth_client.post(
+            f"/reports/{report['id']}/expenses/{created.json()['id']}",
+            headers={"X-CSRF-Token": csrf_cookie},
+        )
+        assert attached.status_code == 200
+
+    submitted = await auth_client.post(
+        f"/expenses/{expense_ids[0]}/submit",
+        headers={"X-CSRF-Token": csrf_cookie},
+    )
+    assert submitted.status_code == 200
+    assert submitted.json()["reportId"] == report["id"]
+    assert submitted.json()["status"] == "submitted"
+
+    detail = await auth_client.get(f"/reports/{report['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["status"] == "submitted"
+    assert [item["status"] for item in detail.json()["expenses"]] == ["submitted", "submitted"]
+    reports = await auth_client.get("/reports")
+    assert len(reports.json()) == 1
+
+
+@pytest.mark.asyncio
+async def test_selected_expenses_are_submitted_as_one_report(
+    auth_client: httpx.AsyncClient,
+) -> None:
+    organization, admin = await create_company("900000035", "admin@selection.example.com")
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
+    admin_csrf = auth_client.cookies.get("rembly_csrf")
+    assert admin_csrf
+    category = (
+        await auth_client.post(
+            "/admin/categories",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={"name": "Travel"},
+        )
+    ).json()
+    await auth_client.post("/auth/logout", headers={"X-CSRF-Token": admin_csrf})
+
+    await register_employee(
+        auth_client,
+        organization,
+        str(admin.email),
+        "employee@selection.example.com",
+    )
+    assert (
+        await login(auth_client, "employee@selection.example.com", "employee-password-123")
+    ).status_code == 200
+    csrf_cookie = auth_client.cookies.get("rembly_csrf")
+    assert csrf_cookie
+
+    expense_ids: list[str] = []
+    for title, amount, day in (
+        ("Train", "20.00", "2026-12-20"),
+        ("Hotel", "80.50", "2026-12-22"),
+        ("Taxi", "13.50", "2026-12-21"),
+    ):
+        created = await auth_client.post(
+            "/expenses",
+            headers={"X-CSRF-Token": csrf_cookie},
+            json={
+                "title": title,
+                "date": day,
+                "categoryId": category["id"],
+                "amount": amount,
+            },
+        )
+        assert created.status_code == 201
+        expense_ids.append(created.json()["id"])
+
+    submitted = await auth_client.post(
+        "/expenses/submit",
+        headers={"X-CSRF-Token": csrf_cookie},
+        json={"expenseIds": expense_ids[:2]},
+    )
+    assert submitted.status_code == 200
+    report = submitted.json()
+    assert report["title"] == "Expense report 20/12/2026 – 22/12/2026"
+    assert report["periodStart"] == "2026-12-20"
+    assert report["periodEnd"] == "2026-12-22"
+    assert report["status"] == "submitted"
+    assert report["expenseCount"] == 2
+    assert report["total"] == "100.50"
+    assert {item["title"] for item in report["expenses"]} == {"Train", "Hotel"}
+
+    expenses = await auth_client.get("/expenses")
+    statuses = {item["title"]: item["status"] for item in expenses.json()}
+    assert statuses == {"Train": "submitted", "Hotel": "submitted", "Taxi": "draft"}
+
+    already_submitted = await auth_client.post(
+        "/expenses/submit",
+        headers={"X-CSRF-Token": csrf_cookie},
+        json={"expenseIds": [expense_ids[0]]},
+    )
+    assert already_submitted.status_code == 409
+    unknown = await auth_client.post(
+        "/expenses/submit",
+        headers={"X-CSRF-Token": csrf_cookie},
+        json={"expenseIds": ["000000000000000000000000"]},
+    )
+    assert unknown.status_code == 404
+    empty = await auth_client.post(
+        "/expenses/submit",
+        headers={"X-CSRF-Token": csrf_cookie},
+        json={"expenseIds": []},
+    )
+    assert empty.status_code == 422

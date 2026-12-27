@@ -136,12 +136,21 @@ class ExpenseUpdateInput(StrictInput):
     description: str | None = Field(default=None, max_length=1000)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     receipt_id: PydanticObjectId | None = Field(default=None, alias="receiptId")
+    budget_id: PydanticObjectId | None = Field(default=None, alias="budgetId")
     mileage: MileageInput | None = None
 
     @field_validator("amount")
     @classmethod
     def validate_amount(cls, value: str | None) -> str | None:
         return None if value is None else _validated_amount(value)
+
+
+class ExpenseSubmitInput(StrictInput):
+    expense_ids: list[PydanticObjectId] = Field(
+        alias="expenseIds",
+        min_length=1,
+        max_length=200,
+    )
 
 
 class ExpenseView(BaseModel):

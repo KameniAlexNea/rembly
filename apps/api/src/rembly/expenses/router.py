@@ -26,6 +26,7 @@ from rembly.expenses.schemas import (
     CategoryView,
     DecisionInput,
     ExpenseInput,
+    ExpenseSubmitInput,
     ExpenseUpdateInput,
     ExpenseView,
     ExtractionView,
@@ -1046,11 +1047,19 @@ async def update_expense(
             spent_on=effective_date,
             exclude_id=expense_id,
         )
-    if expense.budget_id is not None and rules_touched:
+    budget_touched = "budget_id" in payload.model_fields_set
+    effective_budget_id = payload.budget_id if budget_touched else expense.budget_id
+    if effective_budget_id is not None and (rules_touched or budget_touched):
         budget = await BudgetRequest.find_one(
-            {"_id": expense.budget_id, "orgId": org_id, "ownerId": context.user.id},
+            {"_id": effective_budget_id, "orgId": org_id, "ownerId": context.user.id},
         )
-        if budget is not None:
+        if budget is None or budget.status != BudgetStatus.APPROVED:
+            if budget_touched:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid budget",
+                )
+        else:
             if budget.currency != effective_currency:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1063,6 +1072,8 @@ async def update_expense(
                 amount=effective_amount,
                 exclude_id=expense_id,
             )
+    if budget_touched:
+        updates["budgetId"] = payload.budget_id
     if payload.receipt_id is not None:
         await require_receipt(payload.receipt_id, context)
         updates["receiptId"] = payload.receipt_id
@@ -1317,15 +1328,11 @@ async def pick_validator(
     return preferred.id
 
 
-@router.post(
-    "/reports/{report_id}/submit",
-    response_model=ReportDetailView,
-    response_model_by_alias=True,
-    dependencies=[Depends(require_csrf)],
-)
-async def submit_report(report_id: PydanticObjectId, context: Authenticated) -> ReportDetailView:
-    org_id = require_org_id(context)
-    report = await find_editable_report(report_id, context)
+async def submit_report_record(
+    report: ExpenseReport,
+    context: Authenticated,
+    org_id: PydanticObjectId,
+) -> ExpenseReport:
     expenses = await Expense.find({"orgId": org_id, "reportId": report.id}).to_list()
     if not expenses:
         raise HTTPException(
@@ -1348,13 +1355,120 @@ async def submit_report(report_id: PydanticObjectId, context: Authenticated) -> 
             "updatedAt": now,
         },
     )
-    await Expense.find({"orgId": org_id, "reportId": report.id}).update(
+    await Expense.find({"orgId": org_id, "reportId": report.id}).update_many(
         {"$set": {"status": ExpenseStatus.SUBMITTED.value, "submittedAt": now, "updatedAt": now}},
     )
-    refreshed = await ExpenseReport.find_one({"_id": report_id, "orgId": org_id})
+    refreshed = await ExpenseReport.find_one({"_id": report.id, "orgId": org_id})
     if refreshed is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found")
+    return refreshed
+
+
+@router.post(
+    "/reports/{report_id}/submit",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def submit_report(report_id: PydanticObjectId, context: Authenticated) -> ReportDetailView:
+    org_id = require_org_id(context)
+    report = await find_editable_report(report_id, context)
+    refreshed = await submit_report_record(report, context, org_id)
     return await report_detail(refreshed)
+
+
+async def submit_expenses(
+    expense_ids: list[PydanticObjectId],
+    context: Authenticated,
+) -> ExpenseReport:
+    """Submit the selection, reusing its draft report or creating one for it."""
+    org_id = require_org_id(context)
+    unique_ids = list(dict.fromkeys(expense_ids))
+    expenses = await Expense.find(
+        {"_id": {"$in": unique_ids}, "orgId": org_id, "ownerId": context.user.id},
+    ).to_list()
+    if len(expenses) != len(unique_ids):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    if any(expense.status != ExpenseStatus.DRAFT for expense in expenses):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft expenses can be submitted",
+        )
+    report_ids = {expense.report_id for expense in expenses}
+    report: ExpenseReport | None = None
+    if len(report_ids) == 1:
+        [report_id] = report_ids
+        if report_id is not None:
+            report = await ExpenseReport.find_one(
+                {"_id": report_id, "orgId": org_id, "ownerId": context.user.id},
+            )
+            if report is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Report not found",
+                )
+            if report.status != ReportStatus.DRAFT:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Report is no longer editable",
+                )
+    if report is None:
+        dates = sorted(expense.spent_on for expense in expenses)
+        now = utc_now()
+        title = "Note de frais" if context.organization.locale == "fr" else "Expense report"
+        label = (
+            dates[0].strftime("%d/%m/%Y")
+            if dates[0] == dates[-1]
+            else f"{dates[0].strftime('%d/%m/%Y')} – {dates[-1].strftime('%d/%m/%Y')}"
+        )
+        report = ExpenseReport(
+            orgId=org_id,
+            ownerId=context.user.id,
+            title=f"{title} {label}"[:120],
+            period_start=dates[0],
+            period_end=dates[-1],
+            created_at=now,
+            updated_at=now,
+            events=[
+                ReportEvent(type=ReportEventType.CREATED, at=now, actorId=context.user.id),
+            ],
+        )
+        await report.insert()
+        for expense in expenses:
+            await expense.set({"reportId": report.id, "updatedAt": now})
+    return await submit_report_record(report, context, org_id)
+
+
+@router.post(
+    "/expenses/submit",
+    response_model=ReportDetailView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def submit_expense_selection(
+    payload: ExpenseSubmitInput,
+    context: Authenticated,
+) -> ReportDetailView:
+    report = await submit_expenses(payload.expense_ids, context)
+    return await report_detail(report)
+
+
+@router.post(
+    "/expenses/{expense_id}/submit",
+    response_model=ExpenseView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def submit_expense(expense_id: PydanticObjectId, context: Authenticated) -> ExpenseView:
+    await submit_expenses([expense_id], context)
+    org_id = require_org_id(context)
+    refreshed = await Expense.find_one(
+        {"_id": expense_id, "orgId": org_id, "ownerId": context.user.id},
+    )
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+    names = await category_names(org_id)
+    return expense_view(refreshed, names.get(refreshed.category_id, ""))
 
 
 async def admin_reports(
@@ -1442,7 +1556,7 @@ async def decide_report(
             "updatedAt": now,
         },
     )
-    await Expense.find({"orgId": org_id, "reportId": report.id}).update(
+    await Expense.find({"orgId": org_id, "reportId": report.id}).update_many(
         {
             "$set": {
                 "status": expense_status.value,
