@@ -6,10 +6,12 @@ import { useRouter } from "next/navigation";
 type SignInMessages = {
   email: string;
   password: string;
-  signIn: string;
-  signingIn: string;
+  passwordOptionalHint: string;
+  enterEmail: string;
+  entering: string;
   loginFailed: string;
   rateLimited: string;
+  noCompany: string;
   pendingApproval: string;
 };
 
@@ -29,6 +31,7 @@ export function SignInForm({
     setSubmitting(true);
     setError(null);
     const values = new FormData(event.currentTarget);
+    const password = String(values.get("password") ?? "");
 
     try {
       const response = await fetch(
@@ -39,7 +42,7 @@ export function SignInForm({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             email: values.get("email"),
-            password: values.get("password"),
+            ...(password ? { password } : {}),
           }),
         },
       );
@@ -48,7 +51,9 @@ export function SignInForm({
         router.push(`/${locale}/dashboard`);
         return;
       }
-      if (response.status === 403) {
+      if (response.status === 404) {
+        setError(messages.noCompany);
+      } else if (response.status === 403) {
         setError(messages.pendingApproval);
       } else if (response.status === 429) {
         setError(messages.rateLimited);
@@ -74,6 +79,7 @@ export function SignInForm({
           name="email"
           type="email"
           autoComplete="username"
+          placeholder="name@company.com"
           required
         />
       </div>
@@ -88,8 +94,8 @@ export function SignInForm({
           type="password"
           autoComplete="current-password"
           maxLength={1024}
-          required
         />
+        <p className="mt-2 text-xs text-[var(--text)]/60">{messages.passwordOptionalHint}</p>
       </div>
       <div aria-live="polite" className="min-h-6 text-sm font-semibold text-red-700">
         {error}
@@ -99,7 +105,7 @@ export function SignInForm({
         disabled={submitting}
         type="submit"
       >
-        {submitting ? messages.signingIn : messages.signIn}
+        {submitting ? messages.entering : messages.enterEmail}
       </button>
     </form>
   );

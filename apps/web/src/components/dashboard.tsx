@@ -184,7 +184,7 @@ export function Dashboard({
         setLogoutError(messages.signOutFailed);
         return;
       }
-      router.replace(`/${locale}`);
+      router.replace(`/${locale}/sign-in`);
     } catch {
       setLogoutError(messages.signOutFailed);
     } finally {
@@ -227,7 +227,7 @@ export function Dashboard({
             <p>{messages.sessionExpired}</p>
             <Link
               className="inline-block rounded-xl bg-[var(--primary)] px-5 py-3 font-semibold text-white"
-              href={`/${locale}`}
+              href={`/${locale}/sign-in`}
             >
               {messages.signIn}
             </Link>

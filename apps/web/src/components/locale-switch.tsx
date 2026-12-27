@@ -5,7 +5,7 @@ export function LocaleSwitch({
   path,
 }: {
   locale: "en" | "fr";
-  path: "" | "register-organization" | "join" | "dashboard";
+  path: "" | "sign-in" | "register-organization" | "dashboard";
 }) {
   const nextLocale = locale === "en" ? "fr" : "en";
   return (
