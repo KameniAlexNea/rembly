@@ -39,6 +39,15 @@ Then open:
 
 Register your company workspace and its first administrator at <http://localhost:3000/en/register-organization> (company administrators set a password). Everyone signs in at <http://localhost:3000/en/sign-in> with their company email and password. The company is resolved from the email domain; a new employee chooses a password on first sign-in, is attached as pending, and must be approved by a company admin from the dashboard before they can enter. Company domains must be custom domains; public email providers such as Gmail or Yahoo are rejected. Administrators define company teams from the dashboard, and each user selects their own team after signing in.
 
+### Expense reimbursement workflow
+
+- Employees record expenses in **Dépenses / Expenses** (title, date, category, amount, currency, description), group them in **Notes / Reports**, and submit a report for approval.
+- Employees can also add an expense **from a receipt**: upload a PDF, PNG, or JPG (max 10 MB), the API extracts the fields and picks the category from the administrator's category configuration, then the employee reviews the prefilled overlay next to the receipt preview and saves it as a draft to submit later.
+- Administrators configure categories (name, automatic categorization description, receipt requirement, optional maximum amount) in **Paramètres / Settings**, then approve, reject, or reimburse submitted reports from **Remboursements / Reimbursements**.
+- New companies receive default categories in their workspace locale.
+
+Receipt extraction calls an OpenAI-compatible chat completions endpoint when `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` are set in `.env` (see `.env.example`). Images are sent as vision input; PDFs use their extracted text. Without credentials the API falls back to local heuristics (filename, text, and category configuration) and flags the result as non-LLM so the employee reviews every field. Receipts are stored in GridFS and served only to their owner or a company admin in the same organization.
+
 Alternatively, bootstrap the first company and administrator with the CLI. It prompts for the administrator password so it does not enter shell history:
 
 ```bash

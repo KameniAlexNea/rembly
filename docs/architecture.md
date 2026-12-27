@@ -25,6 +25,8 @@ teams
 categories
 field_definitions
 expenses
+expense_reports
+receipts
 files
 extractions
 llm_providers
@@ -43,7 +45,8 @@ The collections have distinct responsibilities:
 - `organizations` owns tenant settings, locale, retention, and provider selection.
 - `users` stores normalized email, password hash, active state, roles, and team relationships.
 - `teams` defines employee membership and manager relationships.
-- `categories` contains localized names, maximum amount, receipt requirement, and over-limit action.
+- `categories` contains the name, the administrator-written automatic categorization description, maximum amount, receipt requirement, and active flag.
+- `receipts` references a GridFS file with owner, detected media type, size, SHA-256 digest, and the last extraction result.
 - `field_definitions` drives generated forms with localized labels, type, options, visibility, required flag, order, and active state.
 - `expenses` contains status, owner/team, category, currency/rate/converted amount/taxes, configurable `custom`, file references, warnings, and revision metadata.
 - `files` contains a GridFS reference, owner, detected media type, size, pages, SHA-256 digest, and retention state.
@@ -66,7 +69,7 @@ The service worker caches only the public shell and navigation responses needed 
 
 1. **Complete:** repository/runtime/health/CI foundation.
 2. **Complete:** authentication, organizations, roles, teams, and tenant authorization.
-3. Categories, fields, expenses, GridFS upload, and protected preview.
+3. **In progress:** categories, manual expenses, expense reports (draft → submitted → approved/rejected → reimbursed), and GridFS receipt upload with protected preview are implemented; configurable field definitions and the worker-driven extraction queue remain (receipt extraction currently runs inline in the API).
 4. Jobs, LLM adapters, extraction, validation, and warnings.
-5. Atomic lifecycle, audit trail, approvals, payment, and exports.
+5. **In progress:** approval, rejection, and reimbursement transitions are implemented; audit trail, payment, and exports remain.
 6. Admin screens, search, localization polish, privacy tooling, and Playwright journey.
