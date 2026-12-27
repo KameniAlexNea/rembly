@@ -7,7 +7,7 @@ import { AppShell } from "@/components/app-shell";
 import { StatusBadge, type StatusMessages } from "@/components/status-badge";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { apiFetch } from "@/utils/api";
-import { type Expense, formatDate } from "@/utils/types";
+import { type Expense, type ReportSummary, formatDate } from "@/utils/types";
 
 type AdminUser = {
   id: string;
@@ -36,12 +36,17 @@ type DashboardMessages = StatusMessages & {
   sidebarDashboard: string;
   sidebarExpenses: string;
   sidebarReports: string;
+  sidebarBudgets: string;
   sidebarReimbursements: string;
   sidebarSettings: string;
   breadcrumbRoot: string;
   statusSelfHosted: string;
   teamSelectorLabel: string;
   teamSelectFailed: string;
+  roleAdmin: string;
+  roleEmployee: string;
+  roleReviewer: string;
+  statReportsToReview: string;
   statMembers: string;
   statActive: string;
   statTeams: string;
@@ -87,10 +92,11 @@ export function Dashboard({
   messages: DashboardMessages;
 }) {
   const workspace = useWorkspace(locale, messages);
-  const { state, user, organization, isAdmin } = workspace;
+  const { state, user, organization, isAdmin, isReviewer, isEmployee } = workspace;
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [reportsToReview, setReportsToReview] = useState(0);
 
   useEffect(() => {
     if (state !== "ready") {
@@ -100,8 +106,10 @@ export function Dashboard({
 
     async function load() {
       try {
-        const expensesData = await apiFetch<Expense[]>("/expenses");
-        if (active) setExpenses(expensesData);
+        if (isEmployee) {
+          const expensesData = await apiFetch<Expense[]>("/expenses");
+          if (active) setExpenses(expensesData);
+        }
         if (isAdmin) {
           const [usersData, teamsData] = await Promise.all([
             apiFetch<AdminUser[]>("/admin/users"),
@@ -110,6 +118,10 @@ export function Dashboard({
           if (!active) return;
           setUsers(usersData);
           setTeams(teamsData);
+        }
+        if (isReviewer) {
+          const queue = await apiFetch<ReportSummary[]>("/admin/reports?status=submitted");
+          if (active) setReportsToReview(queue.length);
         }
       } catch {
         // Stats and recent expenses stay empty when the workspace call fails.
@@ -120,7 +132,7 @@ export function Dashboard({
     return () => {
       active = false;
     };
-  }, [state, isAdmin]);
+  }, [state, isAdmin, isReviewer, isEmployee]);
 
   const activeMembers = users.filter((member) => member.active).length;
   const pendingMembers = users.filter((member) => !member.active).length;
@@ -177,44 +189,70 @@ export function Dashboard({
             </p>
           </section>
 
-          {isAdmin ? (
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
-                <p className="text-xs font-medium text-slate-500">{messages.statMembers}</p>
-                <p className="mt-2 text-2xl font-bold text-slate-900">
-                  {activeMembers}{" "}
-                  <span className="text-sm font-medium text-slate-500">{messages.statActive}</span>
-                </p>
-              </div>
+          {isReviewer || isAdmin ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <Link
                 className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm transition hover:border-[var(--primary)]/40"
-                href={`/${locale}/settings`}
+                href={`/${locale}/reimbursements`}
               >
-                <p className="text-xs font-medium text-slate-500">{messages.statTeams}</p>
+                <p className="text-xs font-medium text-slate-500">{messages.statReportsToReview}</p>
                 <p className="mt-2 text-2xl font-bold text-slate-900">
-                  {teams.length}{" "}
-                  <span className="text-sm font-medium text-slate-500">{messages.statTeamCount}</span>
-                </p>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  {messages.sidebarSettings} {"›"}
-                </p>
-              </Link>
-              <Link
-                className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm transition hover:border-[var(--primary)]/40"
-                href={`/${locale}/settings`}
-              >
-                <p className="text-xs font-medium text-slate-500">{messages.statPendingExpenses}</p>
-                <p className="mt-2 text-2xl font-bold text-slate-900">
-                  {pendingMembers}{" "}
+                  {reportsToReview}{" "}
                   <span className="text-sm font-medium text-slate-500">{messages.statPendingCount}</span>
                 </p>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  {pendingMembers === 0 ? messages.statNoPending : messages.pendingApprovalLabel}
+                  {messages.sidebarReimbursements} {"›"}
                 </p>
               </Link>
+              {isAdmin ? (
+                <>
+                  <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+                    <p className="text-xs font-medium text-slate-500">{messages.statMembers}</p>
+                    <p className="mt-2 text-2xl font-bold text-slate-900">
+                      {activeMembers}{" "}
+                      <span className="text-sm font-medium text-slate-500">
+                        {messages.statActive}
+                      </span>
+                    </p>
+                  </div>
+                  <Link
+                    className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm transition hover:border-[var(--primary)]/40"
+                    href={`/${locale}/settings`}
+                  >
+                    <p className="text-xs font-medium text-slate-500">{messages.statTeams}</p>
+                    <p className="mt-2 text-2xl font-bold text-slate-900">
+                      {teams.length}{" "}
+                      <span className="text-sm font-medium text-slate-500">
+                        {messages.statTeamCount}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      {messages.sidebarSettings} {"›"}
+                    </p>
+                  </Link>
+                  <Link
+                    className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm transition hover:border-[var(--primary)]/40"
+                    href={`/${locale}/settings`}
+                  >
+                    <p className="text-xs font-medium text-slate-500">
+                      {messages.statPendingExpenses}
+                    </p>
+                    <p className="mt-2 text-2xl font-bold text-slate-900">
+                      {pendingMembers}{" "}
+                      <span className="text-sm font-medium text-slate-500">
+                        {messages.statPendingCount}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      {pendingMembers === 0 ? messages.statNoPending : messages.pendingApprovalLabel}
+                    </p>
+                  </Link>
+                </>
+              ) : null}
             </div>
           ) : null}
 
+          {isEmployee ? (
           <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
             <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
               <p className="text-xs font-medium text-slate-500">
@@ -275,6 +313,7 @@ export function Dashboard({
               )}
             </section>
           </div>
+          ) : null}
 
           {workspace.actionError ? (
             <p aria-live="polite" className="text-sm font-semibold text-red-700">

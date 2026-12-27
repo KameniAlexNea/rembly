@@ -7,7 +7,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { useSessionGuard } from "@/hooks/use-session-guard";
 import { apiFetch } from "@/utils/api";
-import { type Category } from "@/utils/types";
+import { CURRENCIES, type Category, type ExpensePolicy, type MileageRate } from "@/utils/types";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -25,6 +25,11 @@ type AdminUser = {
   email: string;
   roles: string[];
   active: boolean;
+  spendingLimit: string | null;
+  spendingPeriodDays: number | null;
+  allowedCategoryIds: string[] | null;
+  allowForeignCurrency: boolean | null;
+  allowInternationalExpenses: boolean | null;
 };
 
 type Team = {
@@ -46,6 +51,7 @@ type SettingsMessages = {
   sidebarDashboard: string;
   sidebarExpenses: string;
   sidebarReports: string;
+  sidebarBudgets: string;
   sidebarTeams: string;
   sidebarReimbursements: string;
   sidebarWorkspace: string;
@@ -82,6 +88,52 @@ type SettingsMessages = {
   categoryNamePlaceholder: string;
   categoryDescription: string;
   categoryDescriptionPlaceholder: string;
+  categoryDescriptionHint: string;
+  categoryUpdateFailed: string;
+  edit: string;
+  save: string;
+  saving: string;
+  roleAdmin: string;
+  roleEmployee: string;
+  roleReviewer: string;
+  membersTitle: string;
+  reviewerUpdateFailed: string;
+  expensePolicy: string;
+  defaultCurrency: string;
+  companyCountry: string;
+  countryPlaceholder: string;
+  allowForeignCurrency: string;
+  allowForeignCurrencyHint: string;
+  allowInternationalExpenses: string;
+  allowInternationalExpensesHint: string;
+  policySaved: string;
+  policySaveFailed: string;
+  memberPolicy: string;
+  spendingLimit: string;
+  spendingPeriodDays: string;
+  allowedCategories: string;
+  allowedCategoriesHint: string;
+  foreignCurrencyMode: string;
+  internationalMode: string;
+  modeInherit: string;
+  modeAllow: string;
+  modeBlock: string;
+  memberPolicySaved: string;
+  memberPolicySaveFailed: string;
+  periodMaxAmount: string;
+  periodDays: string;
+  mileageRatesTitle: string;
+  mileageRateNamePlaceholder: string;
+  mileageRatePerKm: string;
+  mileageRateAddFailed: string;
+  noMileageRates: string;
+  roleMatrixTitle: string;
+  roleMemberColumn: string;
+  roleMatrixHint: string;
+  roleAdminHint: string;
+  roleReviewerHint: string;
+  roleEmployeeHint: string;
+  roleRequired: string;
   requiresReceipt: string;
   maxAmount: string;
   noCategories: string;
@@ -100,8 +152,17 @@ function cookieValue(name: string) {
     ?.slice(name.length + 1);
 }
 
-function formatRole(role: string) {
-  return role.charAt(0).toUpperCase() + role.slice(1);
+function roleLabel(role: string, messages: SettingsMessages) {
+  switch (role) {
+    case "admin":
+      return messages.roleAdmin;
+    case "employee":
+      return messages.roleEmployee;
+    case "reviewer":
+      return messages.roleReviewer;
+    default:
+      return role.charAt(0).toUpperCase() + role.slice(1);
+  }
 }
 
 function initials(email: string) {
@@ -138,6 +199,44 @@ export function Settings({
   const [categoryRequiresReceipt, setCategoryRequiresReceipt] = useState(true);
   const [addCategoryBusy, setAddCategoryBusy] = useState(false);
   const [togglingCategoryId, setTogglingCategoryId] = useState<string | null>(null);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editCategoryName, setEditCategoryName] = useState("");
+  const [editCategoryDescription, setEditCategoryDescription] = useState("");
+  const [editCategoryMax, setEditCategoryMax] = useState("");
+  const [editCategoryRequiresReceipt, setEditCategoryRequiresReceipt] = useState(true);
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [roleBusyId, setRoleBusyId] = useState<string | null>(null);
+  const [policyCurrency, setPolicyCurrency] = useState("EUR");
+  const [policyCountry, setPolicyCountry] = useState("FR");
+  const [policyForeignCurrency, setPolicyForeignCurrency] = useState(true);
+  const [policyInternational, setPolicyInternational] = useState(true);
+  const [policySaving, setPolicySaving] = useState(false);
+  const [policySaved, setPolicySaved] = useState(false);
+  const [categoryPeriodMax, setCategoryPeriodMax] = useState("");
+  const [categoryPeriodDays, setCategoryPeriodDays] = useState("");
+  const [editCategoryPeriodMax, setEditCategoryPeriodMax] = useState("");
+  const [editCategoryPeriodDays, setEditCategoryPeriodDays] = useState("");
+  const [mileageRates, setMileageRates] = useState<MileageRate[]>([]);
+  const [showAddRate, setShowAddRate] = useState(false);
+  const [rateName, setRateName] = useState("");
+  const [ratePerKm, setRatePerKm] = useState("");
+  const [addRateBusy, setAddRateBusy] = useState(false);
+  const [editingRateId, setEditingRateId] = useState<string | null>(null);
+  const [editRateName, setEditRateName] = useState("");
+  const [editRatePerKm, setEditRatePerKm] = useState("");
+  const [rateBusyId, setRateBusyId] = useState<string | null>(null);
+  const [policyMemberId, setPolicyMemberId] = useState<string | null>(null);
+  const [policyLimit, setPolicyLimit] = useState("");
+  const [policyPeriodDays, setPolicyPeriodDays] = useState("");
+  const [policyCategories, setPolicyCategories] = useState<string[]>([]);
+  const [memberPolicyForeign, setMemberPolicyForeign] = useState<
+    "inherit" | "allow" | "block"
+  >("inherit");
+  const [memberPolicyInternational, setMemberPolicyInternational] = useState<
+    "inherit" | "allow" | "block"
+  >("inherit");
+  const [memberPolicyBusy, setMemberPolicyBusy] = useState(false);
+  const [policyFeedbackId, setPolicyFeedbackId] = useState<string | null>(null);
   const router = useRouter();
   useSessionGuard(locale);
 
@@ -172,10 +271,18 @@ export function Settings({
           setAvailableTeams((await teamsResponse.json()) as TeamOption[]);
         }
 
-        const [usersResponse, adminTeamsResponse, categoriesResponse] = await Promise.all([
+        const [
+          usersResponse,
+          adminTeamsResponse,
+          categoriesResponse,
+          policyResponse,
+          ratesResponse,
+        ] = await Promise.all([
           fetch(`${API_URL}/admin/users`, { credentials: "include" }),
           fetch(`${API_URL}/admin/teams`, { credentials: "include" }),
           fetch(`${API_URL}/categories`, { credentials: "include" }),
+          fetch(`${API_URL}/admin/settings`, { credentials: "include" }),
+          fetch(`${API_URL}/mileage-rates`, { credentials: "include" }),
         ]);
         if (!active) return;
         if (usersResponse.ok) {
@@ -186,6 +293,16 @@ export function Settings({
         }
         if (categoriesResponse.ok) {
           setCategories((await categoriesResponse.json()) as Category[]);
+        }
+        if (ratesResponse.ok) {
+          setMileageRates((await ratesResponse.json()) as MileageRate[]);
+        }
+        if (policyResponse.ok) {
+          const policy = (await policyResponse.json()) as ExpensePolicy;
+          setPolicyCurrency(policy.defaultCurrency);
+          setPolicyCountry(policy.country);
+          setPolicyForeignCurrency(policy.allowForeignCurrency);
+          setPolicyInternational(policy.allowInternationalExpenses);
         }
         if (active) setState("ready");
       } catch {
@@ -220,6 +337,58 @@ export function Settings({
       setActionError(messages.approveFailed);
     } finally {
       setApprovingId(null);
+    }
+  }
+
+  async function savePolicy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPolicySaving(true);
+    setPolicySaved(false);
+    setActionError(null);
+    try {
+      const updated = await apiFetch<ExpensePolicy>("/admin/settings", {
+        method: "PATCH",
+        body: {
+          defaultCurrency: policyCurrency,
+          country: policyCountry.trim().toUpperCase(),
+          allowForeignCurrency: policyForeignCurrency,
+          allowInternationalExpenses: policyInternational,
+        },
+      });
+      setPolicyCurrency(updated.defaultCurrency);
+      setPolicyCountry(updated.country);
+      setPolicyForeignCurrency(updated.allowForeignCurrency);
+      setPolicyInternational(updated.allowInternationalExpenses);
+      setPolicySaved(true);
+    } catch {
+      setActionError(messages.policySaveFailed);
+    } finally {
+      setPolicySaving(false);
+    }
+  }
+
+  async function toggleRole(member: AdminUser, role: "employee" | "reviewer") {
+    const hasRole = member.roles.includes(role);
+    const nextRoles = hasRole
+      ? member.roles.filter((item) => item !== role)
+      : [...member.roles, role];
+    if (nextRoles.length === 0) {
+      return;
+    }
+    setRoleBusyId(member.id);
+    setActionError(null);
+    try {
+      const updated = await apiFetch<AdminUser>(`/admin/users/${member.id}/roles`, {
+        method: "PATCH",
+        body: { roles: nextRoles },
+      });
+      setUsers((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+    } catch {
+      setActionError(messages.reviewerUpdateFailed);
+    } finally {
+      setRoleBusyId(null);
     }
   }
 
@@ -269,6 +438,8 @@ export function Settings({
           description: categoryDescription,
           requiresReceipt: categoryRequiresReceipt,
           maxAmount: categoryMax.trim() || null,
+          periodMaxAmount: categoryPeriodMax.trim() || null,
+          periodDays: categoryPeriodDays.trim() ? Number(categoryPeriodDays) : null,
         },
       });
       setCategories((current) =>
@@ -277,6 +448,8 @@ export function Settings({
       setCategoryName("");
       setCategoryDescription("");
       setCategoryMax("");
+      setCategoryPeriodMax("");
+      setCategoryPeriodDays("");
       setCategoryRequiresReceipt(true);
       setShowAddCategory(false);
     } catch {
@@ -301,6 +474,173 @@ export function Settings({
       setActionError(messages.categoryToggleFailed);
     } finally {
       setTogglingCategoryId(null);
+    }
+  }
+
+  function startEditCategory(category: Category) {
+    setActionError(null);
+    setEditingCategoryId(category.id);
+    setEditCategoryName(category.name);
+    setEditCategoryDescription(category.description);
+    setEditCategoryMax(category.maxAmount ?? "");
+    setEditCategoryPeriodMax(category.periodMaxAmount ?? "");
+    setEditCategoryPeriodDays(category.periodDays ? String(category.periodDays) : "");
+    setEditCategoryRequiresReceipt(category.requiresReceipt);
+  }
+
+  async function saveCategory(event: FormEvent<HTMLFormElement>, categoryId: string) {
+    event.preventDefault();
+    setSavingCategory(true);
+    setActionError(null);
+    try {
+      const updated = await apiFetch<Category>(`/admin/categories/${categoryId}`, {
+        method: "PATCH",
+        body: {
+          name: editCategoryName,
+          description: editCategoryDescription,
+          requiresReceipt: editCategoryRequiresReceipt,
+          maxAmount: editCategoryMax.trim() || null,
+          periodMaxAmount: editCategoryPeriodMax.trim() || null,
+          periodDays: editCategoryPeriodDays.trim() ? Number(editCategoryPeriodDays) : null,
+        },
+      });
+      setCategories((current) =>
+        current
+          .map((item) => (item.id === updated.id ? updated : item))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      setEditingCategoryId(null);
+    } catch {
+      setActionError(messages.categoryUpdateFailed);
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  async function addRate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAddRateBusy(true);
+    setActionError(null);
+    try {
+      const created = await apiFetch<MileageRate>("/admin/mileage-rates", {
+        method: "POST",
+        body: { name: rateName, ratePerKm: ratePerKm.trim() },
+      });
+      setMileageRates((current) =>
+        [...current, created].sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      setRateName("");
+      setRatePerKm("");
+      setShowAddRate(false);
+    } catch {
+      setActionError(messages.mileageRateAddFailed);
+    } finally {
+      setAddRateBusy(false);
+    }
+  }
+
+  function startEditRate(rate: MileageRate) {
+    setActionError(null);
+    setEditingRateId(rate.id);
+    setEditRateName(rate.name);
+    setEditRatePerKm(rate.ratePerKm);
+  }
+
+  async function saveRate(event: FormEvent<HTMLFormElement>, rateId: string) {
+    event.preventDefault();
+    setRateBusyId(rateId);
+    setActionError(null);
+    try {
+      const updated = await apiFetch<MileageRate>(`/admin/mileage-rates/${rateId}`, {
+        method: "PATCH",
+        body: { name: editRateName, ratePerKm: editRatePerKm.trim() },
+      });
+      setMileageRates((current) =>
+        current
+          .map((item) => (item.id === updated.id ? updated : item))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      setEditingRateId(null);
+    } catch {
+      setActionError(messages.mileageRateAddFailed);
+    } finally {
+      setRateBusyId(null);
+    }
+  }
+
+  async function toggleRate(rate: MileageRate) {
+    setRateBusyId(rate.id);
+    setActionError(null);
+    try {
+      await apiFetch<MileageRate>(`/admin/mileage-rates/${rate.id}`, {
+        method: "PATCH",
+        body: { active: !rate.active },
+      });
+      setMileageRates((current) => current.filter((item) => item.id !== rate.id));
+    } catch {
+      setActionError(messages.mileageRateAddFailed);
+    } finally {
+      setRateBusyId(null);
+    }
+  }
+
+  function modeToValue(mode: "inherit" | "allow" | "block"): boolean | null {
+    if (mode === "allow") {
+      return true;
+    }
+    if (mode === "block") {
+      return false;
+    }
+    return null;
+  }
+
+  function valueToMode(value: boolean | null): "inherit" | "allow" | "block" {
+    if (value === true) {
+      return "allow";
+    }
+    if (value === false) {
+      return "block";
+    }
+    return "inherit";
+  }
+
+  function startEditPolicy(member: AdminUser) {
+    setActionError(null);
+    setPolicyFeedbackId(null);
+    setPolicyMemberId(member.id);
+    setPolicyLimit(member.spendingLimit ?? "");
+    setPolicyPeriodDays(
+      member.spendingPeriodDays ? String(member.spendingPeriodDays) : "",
+    );
+    setPolicyCategories(member.allowedCategoryIds ?? []);
+    setMemberPolicyForeign(valueToMode(member.allowForeignCurrency));
+    setMemberPolicyInternational(valueToMode(member.allowInternationalExpenses));
+  }
+
+  async function saveMemberPolicy(event: FormEvent<HTMLFormElement>, memberId: string) {
+    event.preventDefault();
+    setMemberPolicyBusy(true);
+    setActionError(null);
+    try {
+      const updated = await apiFetch<AdminUser>(`/admin/users/${memberId}/policy`, {
+        method: "PATCH",
+        body: {
+          spendingLimit: policyLimit.trim() || null,
+          spendingPeriodDays: policyPeriodDays.trim() ? Number(policyPeriodDays) : null,
+          allowedCategoryIds: policyCategories.length > 0 ? policyCategories : null,
+          allowForeignCurrency: modeToValue(memberPolicyForeign),
+          allowInternationalExpenses: modeToValue(memberPolicyInternational),
+        },
+      });
+      setUsers((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setPolicyMemberId(null);
+      setPolicyFeedbackId(memberId);
+    } catch {
+      setActionError(messages.memberPolicySaveFailed);
+    } finally {
+      setMemberPolicyBusy(false);
     }
   }
 
@@ -370,6 +710,7 @@ export function Settings({
   }
 
   const pendingUsers = users.filter((member) => !member.active);
+  const activeUsers = users.filter((member) => member.active);
   const roleBadgeClass =
     "rounded-full bg-[var(--primary)]/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[var(--primary)]";
 
@@ -438,7 +779,7 @@ export function Settings({
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           {member.roles.map((role) => (
                             <span className={roleBadgeClass} key={role}>
-                              {formatRole(role)}
+                              {roleLabel(role, messages)}
                             </span>
                           ))}
                         </div>
@@ -457,6 +798,187 @@ export function Settings({
               </ul>
             </section>
           ) : null}
+
+          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-bold text-slate-900">{messages.membersTitle}</h2>
+            <ul className="mt-4 divide-y divide-slate-100">
+              {activeUsers.map((member) => {
+                const isAdminMember = member.roles.includes("admin");
+                const policySummary: string[] = [];
+                if (member.spendingLimit && member.spendingPeriodDays) {
+                  policySummary.push(
+                    `${messages.spendingLimit} : ${member.spendingLimit} / ${member.spendingPeriodDays} j`,
+                  );
+                }
+                if (member.allowedCategoryIds && member.allowedCategoryIds.length > 0) {
+                  policySummary.push(
+                    `${messages.allowedCategories} : ${member.allowedCategoryIds.length}`,
+                  );
+                }
+                return (
+                  <li className="py-3" key={member.id}>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--primary)]/10 text-[10px] font-bold text-[var(--primary)]">
+                          {initials(member.email)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-800">
+                            {member.email}
+                          </p>
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {member.roles.map((role) => (
+                              <span className={roleBadgeClass} key={role}>
+                                {roleLabel(role, messages)}
+                              </span>
+                            ))}
+                          </div>
+                          {policySummary.length > 0 ? (
+                            <p className="mt-1 text-[11px] text-slate-400">
+                              {policySummary.join(" · ")}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                      {isAdminMember ? null : (
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                            onClick={() =>
+                              policyMemberId === member.id
+                                ? setPolicyMemberId(null)
+                                : startEditPolicy(member)
+                            }
+                            type="button"
+                          >
+                            {messages.memberPolicy}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {policyFeedbackId === member.id ? (
+                      <p className="mt-2 text-[11px] font-semibold text-[var(--primary)]">
+                        {messages.memberPolicySaved}
+                      </p>
+                    ) : null}
+                    {policyMemberId === member.id ? (
+                      <form
+                        className="mt-3 space-y-3 rounded-xl bg-slate-50 p-3"
+                        onSubmit={(event) => saveMemberPolicy(event, member.id)}
+                      >
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="block text-xs font-semibold text-slate-600">
+                            {messages.spendingLimit}
+                            <input
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                              inputMode="decimal"
+                              onChange={(event) => setPolicyLimit(event.target.value)}
+                              placeholder="0.00"
+                              value={policyLimit}
+                            />
+                          </label>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            {messages.spendingPeriodDays}
+                            <input
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                              max={366}
+                              min={1}
+                              onChange={(event) => setPolicyPeriodDays(event.target.value)}
+                              type="number"
+                              value={policyPeriodDays}
+                            />
+                          </label>
+                        </div>
+                        <div>
+                          <p className="text-xs font-semibold text-slate-600">
+                            {messages.allowedCategories}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {messages.allowedCategoriesHint}
+                          </p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {categories.map((category) => {
+                              const selected = policyCategories.includes(category.id);
+                              return (
+                                <button
+                                  className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                    selected
+                                      ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                                      : "border-slate-200 bg-white text-slate-600"
+                                  }`}
+                                  key={category.id}
+                                  onClick={() =>
+                                    setPolicyCategories((current) =>
+                                      selected
+                                        ? current.filter((id) => id !== category.id)
+                                        : [...current, category.id],
+                                    )
+                                  }
+                                  type="button"
+                                >
+                                  {category.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="block text-xs font-semibold text-slate-600">
+                            {messages.foreignCurrencyMode}
+                            <select
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                              onChange={(event) =>
+                                setMemberPolicyForeign(
+                                  event.target.value as "inherit" | "allow" | "block",
+                                )
+                              }
+                              value={memberPolicyForeign}
+                            >
+                              <option value="inherit">{messages.modeInherit}</option>
+                              <option value="allow">{messages.modeAllow}</option>
+                              <option value="block">{messages.modeBlock}</option>
+                            </select>
+                          </label>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            {messages.internationalMode}
+                            <select
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                              onChange={(event) =>
+                                setMemberPolicyInternational(
+                                  event.target.value as "inherit" | "allow" | "block",
+                                )
+                              }
+                              value={memberPolicyInternational}
+                            >
+                              <option value="inherit">{messages.modeInherit}</option>
+                              <option value="allow">{messages.modeAllow}</option>
+                              <option value="block">{messages.modeBlock}</option>
+                            </select>
+                          </label>
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                            onClick={() => setPolicyMemberId(null)}
+                            type="button"
+                          >
+                            {messages.cancel}
+                          </button>
+                          <button
+                            className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                            disabled={memberPolicyBusy}
+                            type="submit"
+                          >
+                            {memberPolicyBusy ? messages.saving : messages.save}
+                          </button>
+                        </div>
+                      </form>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
 
           <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
               <div className="flex items-center justify-between gap-3">
@@ -529,6 +1051,85 @@ export function Settings({
             </section>
 
           <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-bold text-slate-900">{messages.expensePolicy}</h2>
+            <form className="mt-4 space-y-4" onSubmit={savePolicy}>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-600">
+                  {messages.defaultCurrency}
+                  <select
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+                    onChange={(event) => setPolicyCurrency(event.target.value)}
+                    value={policyCurrency}
+                  >
+                    {CURRENCIES.map((currency) => (
+                      <option key={currency} value={currency}>
+                        {currency}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  {messages.companyCountry}
+                  <input
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal uppercase text-slate-800"
+                    maxLength={2}
+                    onChange={(event) => setPolicyCountry(event.target.value.toUpperCase())}
+                    placeholder={messages.countryPlaceholder}
+                    required
+                    value={policyCountry}
+                  />
+                </label>
+              </div>
+              <label className="flex items-start gap-3 rounded-xl border border-slate-100 p-3">
+                <input
+                  checked={policyForeignCurrency}
+                  className="mt-0.5 h-4 w-4"
+                  onChange={(event) => setPolicyForeignCurrency(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>
+                  <span className="block text-xs font-semibold text-slate-700">
+                    {messages.allowForeignCurrency}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    {messages.allowForeignCurrencyHint}
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-3 rounded-xl border border-slate-100 p-3">
+                <input
+                  checked={policyInternational}
+                  className="mt-0.5 h-4 w-4"
+                  onChange={(event) => setPolicyInternational(event.target.checked)}
+                  type="checkbox"
+                />
+                <span>
+                  <span className="block text-xs font-semibold text-slate-700">
+                    {messages.allowInternationalExpenses}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-slate-500">
+                    {messages.allowInternationalExpensesHint}
+                  </span>
+                </span>
+              </label>
+              <div className="flex items-center justify-end gap-3">
+                {policySaved ? (
+                  <span className="text-xs font-semibold text-[var(--primary)]">
+                    {messages.policySaved}
+                  </span>
+                ) : null}
+                <button
+                  className="rounded-lg bg-[var(--primary)] px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
+                  disabled={policySaving}
+                  type="submit"
+                >
+                  {policySaving ? messages.saving : messages.save}
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-base font-bold text-slate-900">{messages.expenseCategories}</h2>
               <button
@@ -561,14 +1162,39 @@ export function Settings({
                 </div>
                 <label className="block text-xs font-semibold text-slate-600">
                   {messages.categoryDescription}
-                  <input
+                  <textarea
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
-                    maxLength={500}
+                    maxLength={2000}
                     onChange={(event) => setCategoryDescription(event.target.value)}
                     placeholder={messages.categoryDescriptionPlaceholder}
+                    rows={3}
                     value={categoryDescription}
                   />
                 </label>
+                <p className="text-[11px] text-slate-400">{messages.categoryDescriptionHint}</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {messages.periodMaxAmount}
+                    <input
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                      inputMode="decimal"
+                      onChange={(event) => setCategoryPeriodMax(event.target.value)}
+                      placeholder="0.00"
+                      value={categoryPeriodMax}
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-600">
+                    {messages.periodDays}
+                    <input
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                      max={366}
+                      min={1}
+                      onChange={(event) => setCategoryPeriodDays(event.target.value)}
+                      type="number"
+                      value={categoryPeriodDays}
+                    />
+                  </label>
+                </div>
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
                   <input
                     checked={categoryRequiresReceipt}
@@ -601,41 +1227,356 @@ export function Settings({
               <p className="mt-4 text-sm text-slate-400">{messages.noCategories}</p>
             ) : (
               <ul className="mt-4 divide-y divide-slate-100">
-                {categories.map((category) => (
-                  <li className="flex items-center justify-between gap-3 py-3" key={category.id}>
-                    <div>
-                      <p className="text-sm font-semibold text-slate-800">{category.name}</p>
-                      {category.description ? (
-                        <p className="mt-0.5 text-[11px] text-slate-500">{category.description}</p>
-                      ) : null}
-                      <p className="mt-0.5 text-[11px] text-slate-400">
-                        {category.requiresReceipt ? messages.requiresReceipt : "—"}
-                        {category.maxAmount ? ` · ${messages.maxAmount} : ${category.maxAmount}` : ""}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-                          category.active
-                            ? "bg-[#e8f6ee] text-[var(--primary)]"
-                            : "bg-slate-100 text-slate-500"
-                        }`}
+                {categories.map((category) =>
+                  editingCategoryId === category.id ? (
+                    <li key={category.id}>
+                      <form
+                        className="my-3 space-y-3 rounded-xl bg-slate-50 p-3"
+                        onSubmit={(event) => saveCategory(event, category.id)}
                       >
-                        {category.active ? messages.activeLabel : messages.inactiveLabel}
-                      </span>
-                      <button
-                        className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-60"
-                        disabled={togglingCategoryId === category.id}
-                        onClick={() => toggleCategory(category)}
-                        type="button"
-                      >
-                        {category.active ? messages.deactivate : messages.activate}
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            maxLength={80}
+                            onChange={(event) => setEditCategoryName(event.target.value)}
+                            placeholder={messages.categoryNamePlaceholder}
+                            required
+                            value={editCategoryName}
+                          />
+                          <input
+                            className="w-40 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            inputMode="decimal"
+                            onChange={(event) => setEditCategoryMax(event.target.value)}
+                            placeholder={messages.maxAmount}
+                            value={editCategoryMax}
+                          />
+                        </div>
+                        <label className="block text-xs font-semibold text-slate-600">
+                          {messages.categoryDescription}
+                          <textarea
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+                            maxLength={2000}
+                            onChange={(event) =>
+                              setEditCategoryDescription(event.target.value)
+                            }
+                            placeholder={messages.categoryDescriptionPlaceholder}
+                            rows={3}
+                            value={editCategoryDescription}
+                          />
+                        </label>
+                        <p className="text-[11px] text-slate-400">
+                          {messages.categoryDescriptionHint}
+                        </p>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <label className="block text-xs font-semibold text-slate-600">
+                            {messages.periodMaxAmount}
+                            <input
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                              inputMode="decimal"
+                              onChange={(event) => setEditCategoryPeriodMax(event.target.value)}
+                              placeholder="0.00"
+                              value={editCategoryPeriodMax}
+                            />
+                          </label>
+                          <label className="block text-xs font-semibold text-slate-600">
+                            {messages.periodDays}
+                            <input
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal"
+                              max={366}
+                              min={1}
+                              onChange={(event) => setEditCategoryPeriodDays(event.target.value)}
+                              type="number"
+                              value={editCategoryPeriodDays}
+                            />
+                          </label>
+                        </div>
+                        <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                          <input
+                            checked={editCategoryRequiresReceipt}
+                            className="h-4 w-4"
+                            onChange={(event) =>
+                              setEditCategoryRequiresReceipt(event.target.checked)
+                            }
+                            type="checkbox"
+                          />
+                          {messages.requiresReceipt}
+                        </label>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                            onClick={() => setEditingCategoryId(null)}
+                            type="button"
+                          >
+                            {messages.cancel}
+                          </button>
+                          <button
+                            className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                            disabled={savingCategory}
+                            type="submit"
+                          >
+                            {savingCategory ? messages.saving : messages.save}
+                          </button>
+                        </div>
+                      </form>
+                    </li>
+                  ) : (
+                    <li className="flex items-center justify-between gap-3 py-3" key={category.id}>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-800">{category.name}</p>
+                        {category.description ? (
+                          <p className="mt-0.5 line-clamp-2 whitespace-pre-line text-[11px] text-slate-500">
+                            {category.description}
+                          </p>
+                        ) : null}
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          {category.requiresReceipt ? messages.requiresReceipt : "—"}
+                          {category.maxAmount
+                            ? ` · ${messages.maxAmount} : ${category.maxAmount}`
+                            : ""}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span
+                          className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                            category.active
+                              ? "bg-[#e8f6ee] text-[var(--primary)]"
+                              : "bg-slate-100 text-slate-500"
+                          }`}
+                        >
+                          {category.active ? messages.activeLabel : messages.inactiveLabel}
+                        </span>
+                        <button
+                          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                          onClick={() => startEditCategory(category)}
+                          type="button"
+                        >
+                          {messages.edit}
+                        </button>
+                        <button
+                          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-60"
+                          disabled={togglingCategoryId === category.id}
+                          onClick={() => toggleCategory(category)}
+                          type="button"
+                        >
+                          {category.active ? messages.deactivate : messages.activate}
+                        </button>
+                      </div>
+                    </li>
+                  ),
+                )}
               </ul>
             )}
+          </section>
+
+          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">{messages.mileageRatesTitle}</h2>
+              <button
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                onClick={() => setShowAddRate((value) => !value)}
+                type="button"
+              >
+                + {messages.add}
+              </button>
+            </div>
+            {showAddRate ? (
+              <form className="mt-4 flex flex-wrap gap-2 rounded-xl bg-slate-50 p-3" onSubmit={addRate}>
+                <input
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  maxLength={80}
+                  onChange={(event) => setRateName(event.target.value)}
+                  placeholder={messages.mileageRateNamePlaceholder}
+                  required
+                  value={rateName}
+                />
+                <input
+                  className="w-36 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  inputMode="decimal"
+                  onChange={(event) => setRatePerKm(event.target.value)}
+                  placeholder={messages.mileageRatePerKm}
+                  required
+                  value={ratePerKm}
+                />
+                <button
+                  className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                  disabled={addRateBusy}
+                  type="submit"
+                >
+                  {messages.add}
+                </button>
+                <button
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600"
+                  onClick={() => setShowAddRate(false)}
+                  type="button"
+                >
+                  {messages.cancel}
+                </button>
+              </form>
+            ) : null}
+            {mileageRates.length === 0 ? (
+              <p className="mt-4 text-sm text-slate-400">{messages.noMileageRates}</p>
+            ) : (
+              <ul className="mt-4 divide-y divide-slate-100">
+                {mileageRates.map((rate) =>
+                  editingRateId === rate.id ? (
+                    <li key={rate.id}>
+                      <form
+                        className="my-3 flex flex-wrap gap-2 rounded-xl bg-slate-50 p-3"
+                        onSubmit={(event) => saveRate(event, rate.id)}
+                      >
+                        <input
+                          className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                          maxLength={80}
+                          onChange={(event) => setEditRateName(event.target.value)}
+                          required
+                          value={editRateName}
+                        />
+                        <input
+                          className="w-36 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                          inputMode="decimal"
+                          onChange={(event) => setEditRatePerKm(event.target.value)}
+                          required
+                          value={editRatePerKm}
+                        />
+                        <button
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600"
+                          onClick={() => setEditingRateId(null)}
+                          type="button"
+                        >
+                          {messages.cancel}
+                        </button>
+                        <button
+                          className="rounded-lg bg-[var(--primary)] px-3 py-2 text-xs font-bold text-white disabled:opacity-60"
+                          disabled={rateBusyId === rate.id}
+                          type="submit"
+                        >
+                          {messages.save}
+                        </button>
+                      </form>
+                    </li>
+                  ) : (
+                    <li className="flex items-center justify-between gap-3 py-3" key={rate.id}>
+                      <div>
+                        <p className="text-sm font-semibold text-slate-800">{rate.name}</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {rate.ratePerKm} / km
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                          onClick={() => startEditRate(rate)}
+                          type="button"
+                        >
+                          {messages.edit}
+                        </button>
+                        <button
+                          className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-60"
+                          disabled={rateBusyId === rate.id}
+                          onClick={() => toggleRate(rate)}
+                          type="button"
+                        >
+                          {messages.deactivate}
+                        </button>
+                      </div>
+                    </li>
+                  ),
+                )}
+              </ul>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
+            <h2 className="text-base font-bold text-slate-900">{messages.roleMatrixTitle}</h2>
+            <p className="mt-1 text-xs text-slate-500">{messages.roleMatrixHint}</p>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead className="border-b border-slate-200 align-top">
+                  <tr>
+                    <th className="px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                      {messages.roleMemberColumn}
+                    </th>
+                    {[
+                      [messages.roleAdmin, messages.roleAdminHint],
+                      [messages.roleReviewer, messages.roleReviewerHint],
+                      [messages.roleEmployee, messages.roleEmployeeHint],
+                    ].map(([label, hint]) => (
+                      <th className="w-44 px-3 py-2 text-center" key={label}>
+                        <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                          {label}
+                        </span>
+                        <span className="mt-0.5 block text-[10px] font-normal leading-snug text-slate-400">
+                          {hint}
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-600">
+                  {activeUsers.map((member) => {
+                    const isAdminMember = member.roles.includes("admin");
+                    const toggleClass = (active: boolean, locked: boolean) =>
+                      `h-7 w-9 rounded-lg border text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        active
+                          ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                          : `border-slate-200 bg-white text-slate-400 ${
+                              locked
+                                ? ""
+                                : "hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                            }`
+                      }`;
+                    return (
+                      <tr key={member.id}>
+                        <td className="px-3 py-2 font-medium text-slate-700">
+                          {member.email}
+                        </td>
+                        <td className="px-3 py-2 text-center">
+                          <span
+                            className={`inline-grid h-7 w-9 place-items-center rounded-lg border text-xs font-bold ${
+                              isAdminMember
+                                ? "border-[var(--primary)] bg-[var(--primary)] text-white"
+                                : "border-slate-200 bg-white text-slate-300"
+                            }`}
+                          >
+                            {isAdminMember ? "✓" : "—"}
+                          </span>
+                        </td>
+                        {(["reviewer", "employee"] as const).map((role) => {
+                          const hasRole = member.roles.includes(role);
+                          const otherRole = role === "reviewer" ? "employee" : "reviewer";
+                          const keepsLastRole =
+                            hasRole &&
+                            !member.roles.includes(otherRole) &&
+                            !isAdminMember;
+                          return (
+                            <td className="px-3 py-2 text-center" key={role}>
+                              <button
+                                aria-label={`${member.email} · ${roleLabel(role, messages)}`}
+                                aria-pressed={hasRole}
+                                className={toggleClass(
+                                  hasRole,
+                                  isAdminMember || keepsLastRole,
+                                )}
+                                disabled={
+                                  isAdminMember ||
+                                  keepsLastRole ||
+                                  roleBusyId === member.id
+                                }
+                                onClick={() => toggleRole(member, role)}
+                                title={keepsLastRole ? messages.roleRequired : undefined}
+                                type="button"
+                              >
+                                {hasRole ? "✓" : "—"}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
 
           {actionError ? (

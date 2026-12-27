@@ -13,6 +13,11 @@ export type SessionUser = {
   orgId: string;
   teamIds: string[];
   active: boolean;
+  spendingLimit: string | null;
+  spendingPeriodDays: number | null;
+  allowedCategoryIds: string[] | null;
+  allowForeignCurrency: boolean | null;
+  allowInternationalExpenses: boolean | null;
 };
 
 export type Organization = {
@@ -145,6 +150,9 @@ export function useWorkspace(locale: "en" | "fr", errors: WorkspaceErrors) {
     organization,
     teams,
     isAdmin: user?.roles.includes("admin") ?? false,
+    isReviewer:
+      user?.roles.includes("admin") === true || user?.roles.includes("reviewer") === true,
+    isEmployee: user?.roles.includes("employee") ?? false,
     signingOut,
     selectingTeamId,
     actionError,

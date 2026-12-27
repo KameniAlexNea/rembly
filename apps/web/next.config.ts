@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
-const privateSections = ["dashboard", "expenses", "reports", "reimbursements", "settings"];
+const privateSections = [
+  "dashboard",
+  "expenses",
+  "reports",
+  "budgets",
+  "reimbursements",
+  "settings",
+];
 const privatePages = ["en", "fr"].flatMap((locale) =>
   privateSections.map((section) => `/${locale}/${section}`),
 );

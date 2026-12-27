@@ -4,7 +4,29 @@ export type Category = {
   description: string;
   requiresReceipt: boolean;
   maxAmount: string | null;
+  periodMaxAmount: string | null;
+  periodDays: number | null;
   active: boolean;
+};
+
+export type MileageRate = {
+  id: string;
+  name: string;
+  ratePerKm: string;
+  active: boolean;
+};
+
+export type Budget = {
+  id: string;
+  title: string;
+  purpose: string;
+  amount: string;
+  currency: string;
+  status: string;
+  decisionNote: string;
+  consumed: string;
+  remaining: string;
+  ownerEmail?: string | null;
 };
 
 export type Expense = {
@@ -16,9 +38,21 @@ export type Expense = {
   amount: string;
   currency: string;
   description: string;
+  country: string | null;
   status: string;
   reportId: string | null;
   receiptId: string | null;
+  budgetId: string | null;
+  mileageRateId: string | null;
+  mileageRate: string | null;
+  distanceKm: string | null;
+};
+
+export type ExpensePolicy = {
+  defaultCurrency: string;
+  country: string;
+  allowForeignCurrency: boolean;
+  allowInternationalExpenses: boolean;
 };
 
 export type ReceiptInfo = {
@@ -37,6 +71,7 @@ export type ExtractionResult = {
   currency: string;
   categoryId: string | null;
   description: string;
+  country: string | null;
   warnings: string[];
 };
 

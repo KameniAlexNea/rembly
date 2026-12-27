@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -9,9 +10,11 @@ import { useWorkspace } from "@/hooks/use-workspace";
 import { apiFetch, apiFetchBlob } from "@/utils/api";
 import {
   CURRENCIES,
+  type Budget,
   type Category,
   type Expense,
   type ExtractionResult,
+  type MileageRate,
   type ReceiptInfo,
   type ReportSummary,
   formatDate,
@@ -22,6 +25,7 @@ type ExpensesMessages = StatusMessages & {
   sidebarDashboard: string;
   sidebarExpenses: string;
   sidebarReports: string;
+  sidebarBudgets: string;
   sidebarReimbursements: string;
   sidebarSettings: string;
   breadcrumbRoot: string;
@@ -30,6 +34,9 @@ type ExpensesMessages = StatusMessages & {
   signOutFailed: string;
   teamSelectorLabel: string;
   teamSelectFailed: string;
+  roleAdmin: string;
+  roleEmployee: string;
+  roleReviewer: string;
   loading: string;
   sessionExpired: string;
   signIn: string;
@@ -38,12 +45,22 @@ type ExpensesMessages = StatusMessages & {
   addExpense: string;
   addExpenseFromReceipt: string;
   addExpenseManual: string;
+  addExpenseMileage: string;
+  mileageRate: string;
+  mileageDistance: string;
+  mileageComputed: string;
+  expenseBudget: string;
+  noBudgetOption: string;
   expenseTitle: string;
   expenseCategory: string;
   expenseDate: string;
   expenseAmount: string;
   expenseCurrency: string;
   expenseDescription: string;
+  expenseCountry: string;
+  countryPlaceholder: string;
+  currencyPolicyNotice: string;
+  countryPolicyNotice: string;
   reportColumn: string;
   statusColumn: string;
   total: string;
@@ -79,7 +96,12 @@ type ExpenseForm = {
   amount: string;
   currency: string;
   description: string;
+  country: string;
   receiptId: string | null;
+  budgetId: string;
+  mileage: boolean;
+  mileageRateId: string;
+  distanceKm: string;
 };
 
 type Preview = {
@@ -105,10 +127,13 @@ export function Expenses({
   messages: ExpensesMessages;
 }) {
   const workspace = useWorkspace(locale, messages);
-  const { state, user } = workspace;
+  const { state, user, isEmployee } = workspace;
+  const router = useRouter();
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [reports, setReports] = useState<ReportSummary[]>([]);
+  const [mileageRates, setMileageRates] = useState<MileageRate[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<ExpenseForm | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -125,21 +150,32 @@ export function Expenses({
   const loadFailed = messages.expenseLoadFailed;
 
   useEffect(() => {
-    if (state !== "ready") {
+    if (state === "ready" && user && !isEmployee) {
+      router.replace(`/${locale}/dashboard`);
+    }
+  }, [state, user, isEmployee, locale, router]);
+
+  useEffect(() => {
+    if (state !== "ready" || !isEmployee) {
       return;
     }
     let active = true;
     async function load() {
       try {
-        const [expensesData, categoriesData, reportsData] = await Promise.all([
-          apiFetch<Expense[]>("/expenses"),
-          apiFetch<Category[]>("/categories"),
-          apiFetch<ReportSummary[]>("/reports"),
-        ]);
+        const [expensesData, categoriesData, reportsData, ratesData, budgetsData] =
+          await Promise.all([
+            apiFetch<Expense[]>("/expenses"),
+            apiFetch<Category[]>("/categories"),
+            apiFetch<ReportSummary[]>("/reports"),
+            apiFetch<MileageRate[]>("/mileage-rates"),
+            apiFetch<Budget[]>("/budgets"),
+          ]);
         if (!active) return;
         setExpenses(expensesData);
         setCategories(categoriesData);
         setReports(reportsData);
+        setMileageRates(ratesData);
+        setBudgets(budgetsData.filter((budget) => budget.status === "approved"));
         setError(null);
       } catch {
         if (active) setError(loadFailed);
@@ -151,7 +187,7 @@ export function Expenses({
     return () => {
       active = false;
     };
-  }, [state, loadFailed, refreshKey]);
+  }, [state, isEmployee, loadFailed, refreshKey]);
 
   const previewId = form?.receiptId ?? null;
   useEffect(() => {
@@ -184,18 +220,38 @@ export function Expenses({
     setWarnings([]);
   }
 
-  function openCreate() {
-    setFormError(null);
-    setWarnings([]);
-    setForm({
+  function emptyForm(): ExpenseForm {
+    return {
       id: null,
       title: "",
       date: today(),
-      categoryId: categories[0]?.id ?? "",
+      categoryId: selectableCategories[0]?.id ?? "",
       amount: "",
       currency: "EUR",
       description: "",
+      country: "",
       receiptId: null,
+      budgetId: "",
+      mileage: false,
+      mileageRateId: "",
+      distanceKm: "",
+    };
+  }
+
+  function openCreate() {
+    setFormError(null);
+    setWarnings([]);
+    setForm(emptyForm());
+  }
+
+  function openMileage() {
+    setFormError(null);
+    setWarnings([]);
+    setForm({
+      ...emptyForm(),
+      title: messages.addExpenseMileage,
+      mileage: true,
+      mileageRateId: mileageRates[0]?.id ?? "",
     });
   }
 
@@ -210,7 +266,12 @@ export function Expenses({
       amount: expense.amount,
       currency: expense.currency,
       description: expense.description,
+      country: expense.country ?? "",
       receiptId: expense.receiptId,
+      budgetId: expense.budgetId ?? "",
+      mileage: expense.mileageRateId !== null,
+      mileageRateId: expense.mileageRateId ?? "",
+      distanceKm: expense.distanceKm ?? "",
     });
   }
 
@@ -229,13 +290,9 @@ export function Expenses({
       return;
     }
     setForm({
-      id: null,
+      ...emptyForm(),
       title: titleFromFilename(uploaded.filename),
-      date: today(),
-      categoryId: categories[0]?.id ?? "",
-      amount: "",
-      currency: "EUR",
-      description: "",
+      categoryId: selectableCategories[0]?.id ?? "",
       receiptId: uploaded.id,
     });
     setProcessing("extracting");
@@ -246,13 +303,14 @@ export function Expenses({
       );
       setWarnings(result.warnings);
       setForm({
-        id: null,
+        ...emptyForm(),
         title: result.title,
         date: result.date,
-        categoryId: result.categoryId ?? categories[0]?.id ?? "",
+        categoryId: result.categoryId ?? selectableCategories[0]?.id ?? "",
         amount: result.amount ?? "",
         currency: result.currency,
         description: result.description,
+        country: result.country ?? "",
         receiptId: uploaded.id,
       });
     } catch {
@@ -277,15 +335,25 @@ export function Expenses({
     }
     setSaving(true);
     setFormError(null);
-    const payload = {
+    const common = {
       title: form.title,
       date: form.date,
       categoryId: form.categoryId,
-      amount: form.amount,
-      currency: form.currency,
       description: form.description,
-      receiptId: form.receiptId,
+      budgetId: form.budgetId || null,
     };
+    const payload = form.mileage
+      ? {
+          ...common,
+          mileage: { rateId: form.mileageRateId, distanceKm: form.distanceKm },
+        }
+      : {
+          ...common,
+          amount: form.amount,
+          currency: form.currency,
+          country: form.country.trim().toUpperCase() || null,
+          receiptId: form.receiptId,
+        };
     try {
       if (form.id) {
         await apiFetch<Expense>(`/expenses/${form.id}`, { method: "PATCH", body: payload });
@@ -317,6 +385,22 @@ export function Expenses({
     }
   }
 
+  const allowedCategoryIds = user?.allowedCategoryIds ?? null;
+  const selectableCategories =
+    allowedCategoryIds && allowedCategoryIds.length > 0
+      ? categories.filter((category) => allowedCategoryIds.includes(category.id))
+      : categories;
+  const mileageTotal =
+    form?.mileage && form.mileageRateId && form.distanceKm
+      ? (() => {
+          const rate = mileageRates.find((item) => item.id === form.mileageRateId);
+          const distance = Number(form.distanceKm.replace(",", "."));
+          if (!rate || !Number.isFinite(distance) || distance <= 0) {
+            return null;
+          }
+          return (Math.round(distance * Number(rate.ratePerKm) * 100) / 100).toFixed(2);
+        })()
+      : null;
   const reportTitles = new Map(reports.map((report) => [report.id, report.title]));
   const overlayOpen = form !== null || processing !== null;
   const notices: string[] = [];
@@ -326,12 +410,20 @@ export function Expenses({
   if (warnings.includes("llm_failed") || warnings.includes("extraction_failed")) {
     notices.push(messages.extractionFailedNotice);
   }
+  if (warnings.includes("currency_not_allowed")) {
+    notices.push(messages.currencyPolicyNotice);
+  }
+  if (warnings.includes("country_not_allowed")) {
+    notices.push(messages.countryPolicyNotice);
+  }
   const overlayTitle =
     form?.id
       ? messages.edit
-      : form?.receiptId || processing
+      : processing || form?.receiptId
         ? messages.addExpenseFromReceipt
-        : messages.addExpense;
+        : form?.mileage
+          ? messages.addExpenseMileage
+          : messages.addExpense;
 
   return (
     <AppShell
@@ -360,7 +452,7 @@ export function Expenses({
         </div>
       ) : null}
 
-      {state === "ready" ? (
+      {state === "ready" && isEmployee ? (
         <>
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -400,6 +492,17 @@ export function Expenses({
                     type="button"
                   >
                     {messages.addExpenseManual}
+                  </button>
+                  <button
+                    className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    disabled={mileageRates.length === 0}
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      openMileage();
+                    }}
+                    type="button"
+                  >
+                    {messages.addExpenseMileage}
                   </button>
                 </div>
               ) : null}
@@ -470,6 +573,11 @@ export function Expenses({
                             {expense.receiptId ? (
                               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
                                 {messages.receiptAttached}
+                              </span>
+                            ) : null}
+                            {expense.distanceKm ? (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+                                {expense.distanceKm} km × {expense.mileageRate}
                               </span>
                             ) : null}
                           </div>
@@ -596,7 +704,7 @@ export function Expenses({
                             required
                             value={form.categoryId}
                           >
-                            {categories.map((category) => (
+                            {selectableCategories.map((category) => (
                               <option key={category.id} value={category.id}>
                                 {category.name}
                               </option>
@@ -604,35 +712,113 @@ export function Expenses({
                           </select>
                         </label>
                       </div>
-                      <div className="grid grid-cols-[1fr_120px] gap-3">
+                      {form.mileage ? (
+                        <div className="space-y-3 rounded-xl bg-slate-50 p-3">
+                          <div className="grid grid-cols-2 gap-3">
+                            <label className="block text-xs font-semibold text-slate-600">
+                              {messages.mileageRate}
+                              <select
+                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+                                onChange={(event) =>
+                                  setForm({ ...form, mileageRateId: event.target.value })
+                                }
+                                required
+                                value={form.mileageRateId}
+                              >
+                                {mileageRates.map((rate) => (
+                                  <option key={rate.id} value={rate.id}>
+                                    {rate.name} · {rate.ratePerKm} / km
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              {messages.mileageDistance}
+                              <input
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-800"
+                                inputMode="decimal"
+                                onChange={(event) =>
+                                  setForm({ ...form, distanceKm: event.target.value })
+                                }
+                                placeholder="0"
+                                required
+                                value={form.distanceKm}
+                              />
+                            </label>
+                          </div>
+                          <p className="text-xs font-semibold text-slate-600">
+                            {messages.mileageComputed} :{" "}
+                            <span className="text-sm font-bold text-slate-900">
+                              {mileageTotal ?? "0.00"}
+                            </span>
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-[1fr_120px] gap-3">
+                            <label className="block text-xs font-semibold text-slate-600">
+                              {messages.expenseAmount}
+                              <input
+                                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-800"
+                                inputMode="decimal"
+                                onChange={(event) =>
+                                  setForm({ ...form, amount: event.target.value })
+                                }
+                                placeholder="0.00"
+                                required
+                                value={form.amount}
+                              />
+                            </label>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              {messages.expenseCurrency}
+                              <select
+                                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
+                                onChange={(event) =>
+                                  setForm({ ...form, currency: event.target.value })
+                                }
+                                value={form.currency}
+                              >
+                                {CURRENCIES.map((currency) => (
+                                  <option key={currency} value={currency}>
+                                    {currency}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                          <label className="block w-1/2 text-xs font-semibold text-slate-600">
+                            {messages.expenseCountry}
+                            <input
+                              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal uppercase text-slate-800"
+                              maxLength={2}
+                              onChange={(event) =>
+                                setForm({ ...form, country: event.target.value.toUpperCase() })
+                              }
+                              placeholder={messages.countryPlaceholder}
+                              value={form.country}
+                            />
+                          </label>
+                        </>
+                      )}
+                      {budgets.length > 0 ? (
                         <label className="block text-xs font-semibold text-slate-600">
-                          {messages.expenseAmount}
-                          <input
-                            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-800"
-                            inputMode="decimal"
-                            onChange={(event) => setForm({ ...form, amount: event.target.value })}
-                            placeholder="0.00"
-                            required
-                            value={form.amount}
-                          />
-                        </label>
-                        <label className="block text-xs font-semibold text-slate-600">
-                          {messages.expenseCurrency}
+                          {messages.expenseBudget}
                           <select
                             className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-800"
                             onChange={(event) =>
-                              setForm({ ...form, currency: event.target.value })
+                              setForm({ ...form, budgetId: event.target.value })
                             }
-                            value={form.currency}
+                            value={form.budgetId}
                           >
-                            {CURRENCIES.map((currency) => (
-                              <option key={currency} value={currency}>
-                                {currency}
+                            <option value="">{messages.noBudgetOption}</option>
+                            {budgets.map((budget) => (
+                              <option key={budget.id} value={budget.id}>
+                                {budget.title} · {budget.remaining} {budget.currency}
                               </option>
                             ))}
                           </select>
                         </label>
-                      </div>
+                      ) : null}
                       <label className="block text-xs font-semibold text-slate-600">
                         {messages.expenseDescription}
                         <textarea

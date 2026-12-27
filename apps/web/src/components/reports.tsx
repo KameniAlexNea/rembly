@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
@@ -20,6 +21,7 @@ type ReportsMessages = StatusMessages & {
   sidebarDashboard: string;
   sidebarExpenses: string;
   sidebarReports: string;
+  sidebarBudgets: string;
   sidebarReimbursements: string;
   sidebarSettings: string;
   breadcrumbRoot: string;
@@ -28,6 +30,9 @@ type ReportsMessages = StatusMessages & {
   signOutFailed: string;
   teamSelectorLabel: string;
   teamSelectFailed: string;
+  roleAdmin: string;
+  roleEmployee: string;
+  roleReviewer: string;
   loading: string;
   sessionExpired: string;
   signIn: string;
@@ -74,7 +79,8 @@ export function Reports({
   messages: ReportsMessages;
 }) {
   const workspace = useWorkspace(locale, messages);
-  const { state, user } = workspace;
+  const { state, user, isEmployee } = workspace;
+  const router = useRouter();
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<ReportDetail | null>(null);
@@ -114,7 +120,13 @@ export function Reports({
   );
 
   useEffect(() => {
-    if (state !== "ready") {
+    if (state === "ready" && user && !isEmployee) {
+      router.replace(`/${locale}/dashboard`);
+    }
+  }, [state, user, isEmployee, locale, router]);
+
+  useEffect(() => {
+    if (state !== "ready" || !isEmployee) {
       return;
     }
     let active = true;
@@ -134,7 +146,7 @@ export function Reports({
     return () => {
       active = false;
     };
-  }, [state, loadFailed, refreshKey]);
+  }, [state, isEmployee, loadFailed, refreshKey]);
 
   async function createReport(event: FormEvent) {
     event.preventDefault();
@@ -260,7 +272,7 @@ export function Reports({
         </div>
       ) : null}
 
-      {state === "ready" ? (
+      {state === "ready" && isEmployee ? (
         <>
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>

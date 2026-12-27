@@ -12,6 +12,7 @@ export function LocaleSwitch({
     | "dashboard"
     | "expenses"
     | "reports"
+    | "budgets"
     | "reimbursements"
     | "settings";
 }) {

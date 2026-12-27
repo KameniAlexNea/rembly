@@ -14,6 +14,7 @@ type ReimbursementsMessages = StatusMessages & {
   sidebarDashboard: string;
   sidebarExpenses: string;
   sidebarReports: string;
+  sidebarBudgets: string;
   sidebarReimbursements: string;
   sidebarSettings: string;
   breadcrumbRoot: string;
@@ -22,11 +23,15 @@ type ReimbursementsMessages = StatusMessages & {
   signOutFailed: string;
   teamSelectorLabel: string;
   teamSelectFailed: string;
+  roleAdmin: string;
+  roleEmployee: string;
+  roleReviewer: string;
   loading: string;
   sessionExpired: string;
   signIn: string;
   reimbursementsTitle: string;
   reimbursementsSubtitleAdmin: string;
+  reimbursementsSubtitleReviewer: string;
   reimbursementsSubtitleEmployee: string;
   filterAll: string;
   filterSubmitted: string;
@@ -68,7 +73,7 @@ export function Reimbursements({
   messages: ReimbursementsMessages;
 }) {
   const workspace = useWorkspace(locale, messages);
-  const { state, user, isAdmin } = workspace;
+  const { state, user, isAdmin, isReviewer } = workspace;
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("all");
@@ -88,7 +93,7 @@ export function Reimbursements({
     let active = true;
     async function load() {
       try {
-        const path = isAdmin ? "/admin/reports" : "/reports";
+        const path = isReviewer ? "/admin/reports" : "/reports";
         const data = await apiFetch<ReportSummary[]>(path);
         if (!active) return;
         setReports(data);
@@ -103,7 +108,7 @@ export function Reimbursements({
     return () => {
       active = false;
     };
-  }, [state, isAdmin, loadFailed, refreshKey]);
+  }, [state, isReviewer, loadFailed, refreshKey]);
 
   const actionFailed = messages.reportActionFailed;
   async function openDetail(reportId: string) {
@@ -180,11 +185,13 @@ export function Reimbursements({
             <p className="mt-1 text-sm text-slate-500">
               {isAdmin
                 ? messages.reimbursementsSubtitleAdmin
-                : messages.reimbursementsSubtitleEmployee}
+                : isReviewer
+                  ? messages.reimbursementsSubtitleReviewer
+                  : messages.reimbursementsSubtitleEmployee}
             </p>
           </div>
 
-          {isAdmin ? (
+          {isReviewer ? (
             <div className="flex flex-wrap gap-2">
               {FILTERS.map((key) => (
                 <button
@@ -224,7 +231,7 @@ export function Reimbursements({
               <p className="p-6 text-sm text-slate-500">{messages.loading}</p>
             ) : visible.length === 0 ? (
               <p className="p-6 text-sm text-slate-500">
-                {isAdmin ? messages.noReportsInQueue : messages.noSubmittedReports}
+                {isReviewer ? messages.noReportsInQueue : messages.noSubmittedReports}
               </p>
             ) : (
               <div className="overflow-x-auto">
@@ -232,7 +239,7 @@ export function Reimbursements({
                   <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                     <tr>
                       <th className="px-4 py-3 font-semibold">{messages.reportTitle}</th>
-                      {isAdmin ? (
+                      {isReviewer ? (
                         <th className="px-4 py-3 font-semibold">{messages.owner}</th>
                       ) : null}
                       <th className="px-4 py-3 font-semibold">{messages.reportPeriod}</th>
@@ -255,7 +262,7 @@ export function Reimbursements({
                             </p>
                           ) : null}
                         </td>
-                        {isAdmin ? (
+                        {isReviewer ? (
                           <td className="px-4 py-3 text-slate-600">{report.ownerEmail ?? "—"}</td>
                         ) : null}
                         <td className="px-4 py-3 text-slate-600">
@@ -296,7 +303,7 @@ export function Reimbursements({
             >
               <div className="flex flex-wrap items-center gap-3 text-sm text-slate-600">
                 <StatusBadge messages={messages} status={detail.status} />
-                {isAdmin && detail.ownerEmail ? (
+                {isReviewer && detail.ownerEmail ? (
                   <span>
                     {messages.owner} : {detail.ownerEmail}
                   </span>
@@ -332,7 +339,7 @@ export function Reimbursements({
                 </table>
               </div>
 
-              {isAdmin && detail.status === "submitted" ? (
+              {isReviewer && detail.status === "submitted" ? (
                 <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-3">
                   <label className="block text-xs font-semibold text-slate-600">
                     {messages.decisionNote}
