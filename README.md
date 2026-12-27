@@ -77,7 +77,7 @@ npx tsc --noEmit
 npm run build
 ```
 
-The API tests require a real MongoDB replica set: start the bundled one with `docker compose --profile local-mongo up -d mongo mongo-init`, or point `TEST_MONGODB_URI` at another replica set. CI starts an isolated replica set and runs the full authentication/tenant-isolation suite, then separately starts the complete Compose stack and probes its health.
+The API tests require a real MongoDB replica set: start the bundled one with `docker compose --profile local-mongo up -d mongo mongo-init`, or point `TEST_MONGODB_URI` at another replica set. CI validates the Compose configuration, starts an isolated replica set, and runs the full authentication/tenant-isolation suite alongside the web lint, typecheck, and build.
 
 ## Repository layout
 
