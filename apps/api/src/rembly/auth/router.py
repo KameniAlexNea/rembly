@@ -152,29 +152,30 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
             detail="Too many login attempts",
         )
 
+    password = payload.password.get_secret_value()
     user = await User.find_one({"orgId": organization.id, "email": email})
+    created = False
     if user is None:
         user = User(
             orgId=organization.id,
             email=email,
-            passwordHash=await unusable_password_hash(),
+            passwordHash=await hash_password(password),
             roles=[Role.EMPLOYEE],
             active=False,
         )
         try:
             await user.insert()
+            created = True
         except DuplicateKeyError:
             user = await User.find_one({"orgId": organization.id, "email": email})
             if user is None:
                 raise RuntimeError("user lookup after duplicate failed") from None
 
-    if Role.ADMIN in user.roles:
-        supplied = payload.password.get_secret_value() if payload.password is not None else None
-        if supplied is None or not await verify_password(user.password_hash, supplied):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials",
-            )
+    if not created and not await verify_password(user.password_hash, password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        )
 
     if not user.active:
         raise HTTPException(
@@ -197,6 +198,16 @@ async def login(payload: LoginInput, request: Request, response: Response) -> Se
     status_code=status.HTTP_201_CREATED,
 )
 async def register(payload: RegisterInput, request: Request, response: Response) -> SessionView:
+    if await Organization.find_one({"siren": payload.siren}) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Organization SIREN already exists",
+        )
+    if await Organization.find_one({"domain": payload.domain}) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Organization domain already exists",
+        )
     organization = new_organization(
         siren=payload.siren,
         domain=payload.domain,

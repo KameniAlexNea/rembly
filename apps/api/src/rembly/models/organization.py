@@ -78,10 +78,15 @@ def is_valid_siren(value: str) -> bool:
     return total % 10 == 0
 
 
+def normalize_siren(value: str) -> str:
+    return re.sub(r"\s+", "", value)
+
+
 def validate_siren(value: str) -> str:
-    if not is_valid_siren(value):
+    normalized = normalize_siren(value)
+    if not is_valid_siren(normalized):
         raise ValueError("Enter a valid 9-digit SIREN")
-    return value
+    return normalized
 
 
 def email_domain(email: str) -> str:
@@ -113,9 +118,11 @@ class Organization(TenantDocument):
     locale: str = Field(default="en", pattern=r"^(en|fr)$")
     active: bool = True
 
-    @field_validator("siren")
+    @field_validator("siren", mode="before")
     @classmethod
-    def validate_siren_field(cls, value: str) -> str:
+    def validate_siren_field(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Enter a valid 9-digit SIREN")
         return validate_siren(value)
 
     @field_validator("domain")

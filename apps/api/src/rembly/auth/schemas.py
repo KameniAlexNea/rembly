@@ -13,7 +13,7 @@ class StrictInput(BaseModel):
 
 class LoginInput(StrictInput):
     email: EmailStr
-    password: SecretStr | None = Field(default=None, min_length=1, max_length=1024)
+    password: SecretStr = Field(min_length=12, max_length=1024)
 
 
 class RegisterInput(StrictInput):
@@ -24,9 +24,11 @@ class RegisterInput(StrictInput):
     password: SecretStr = Field(min_length=12, max_length=1024)
     locale: Literal["en", "fr"] = "en"
 
-    @field_validator("siren")
+    @field_validator("siren", mode="before")
     @classmethod
-    def validate_siren_field(cls, value: str) -> str:
+    def validate_siren_field(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Enter a valid 9-digit SIREN")
         return validate_siren(value)
 
     @field_validator("domain")

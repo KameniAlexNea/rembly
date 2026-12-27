@@ -126,7 +126,7 @@ async def test_company_users_are_isolated(auth_client: httpx.AsyncClient) -> Non
         headers={"X-CSRF-Token": csrf_cookie},
     )
     assert logout_response.status_code == 200
-    login_response = await login(auth_client, str(employee.email))
+    login_response = await login(auth_client, str(employee.email), "unused-password-123")
     assert login_response.status_code == 200
     assert (await auth_client.get("/admin/users")).status_code == 403
 
@@ -136,10 +136,18 @@ async def test_login_is_rate_limited(auth_client: httpx.AsyncClient) -> None:
     await create_company("400000006", "admin@rate-limit.example.com")
 
     for _ in range(10):
-        response = await login(auth_client, "pending@rate-limit.example.com")
+        response = await login(
+            auth_client,
+            "pending@rate-limit.example.com",
+            "pending-password-123",
+        )
         assert response.status_code == 403
 
-    blocked = await login(auth_client, "pending@rate-limit.example.com")
+    blocked = await login(
+        auth_client,
+        "pending@rate-limit.example.com",
+        "pending-password-123",
+    )
     assert blocked.status_code == 429
 
 
@@ -163,6 +171,6 @@ async def test_database_rejects_unscoped_critical_documents(
 async def test_company_admin_requires_password(auth_client: httpx.AsyncClient) -> None:
     _, admin = await create_company("500000005", "admin@owner.example.com")
 
-    assert (await login(auth_client, str(admin.email))).status_code == 401
+    assert (await login(auth_client, str(admin.email))).status_code == 422
     assert (await login(auth_client, str(admin.email), "wrong-password")).status_code == 401
     assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200

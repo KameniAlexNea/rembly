@@ -11,7 +11,7 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
     response = await auth_client.post(
         "/auth/register",
         json={
-            "siren": "100000009",
+            "siren": "100 000 009",
             "domain": "newco.example.com",
             "organizationName": "New Co",
             "email": "Owner@NewCo.example.com",
@@ -62,7 +62,7 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
     assert login.status_code == 200
     assert (
         await auth_client.post("/auth/login", json={"email": "owner@newco.example.com"})
-    ).status_code == 401
+    ).status_code == 422
 
 
 @pytest.mark.asyncio
@@ -96,7 +96,9 @@ async def test_register_rejects_taken_siren_and_domain(auth_client: httpx.AsyncC
     )
 
     assert duplicate_siren.status_code == 409
+    assert duplicate_siren.json()["detail"] == "Organization SIREN already exists"
     assert duplicate_domain.status_code == 409
+    assert duplicate_domain.json()["detail"] == "Organization domain already exists"
     assert await Organization.count() == 1
     assert await User.count() == 1
     assert await Team.count() == 1
@@ -113,8 +115,10 @@ async def test_register_validates_input(auth_client: httpx.AsyncClient) -> None:
     }
     invalid_payloads = [
         {**valid, "siren": "123456789"},
+        {**valid, "siren": "123 456 789"},
         {**valid, "siren": "12345678"},
         {**valid, "siren": "abcdefghi"},
+        {**valid, "siren": "   "},
         {**valid, "domain": "not a domain"},
         {**valid, "domain": "gmail.com", "email": "valid@gmail.com"},
         {**valid, "domain": "yahoo.fr", "email": "valid@yahoo.fr"},

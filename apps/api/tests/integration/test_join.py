@@ -11,7 +11,7 @@ async def test_login_attaches_new_member_and_requires_admin_approval(
 ) -> None:
     organization, admin = await create_company("100000009", "admin@alpha.example.com")
 
-    pending_login = await login(auth_client, "Employee@Alpha.example.com")
+    pending_login = await login(auth_client, "Employee@Alpha.example.com", "employee-password-123")
 
     assert pending_login.status_code == 403
     employee = await User.find_one(
@@ -21,7 +21,12 @@ async def test_login_attaches_new_member_and_requires_admin_approval(
     assert employee.id is not None
     assert employee.active is False
     assert employee.roles == [Role.EMPLOYEE]
-    assert (await login(auth_client, "employee@alpha.example.com")).status_code == 403
+    assert (
+        await login(auth_client, "employee@alpha.example.com", "wrong-password-123")
+    ).status_code == 401
+    assert (
+        await login(auth_client, "employee@alpha.example.com", "employee-password-123")
+    ).status_code == 403
     assert await User.count() == 2
 
     assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
@@ -47,14 +52,16 @@ async def test_login_attaches_new_member_and_requires_admin_approval(
 
     logout = await auth_client.post("/auth/logout", headers={"X-CSRF-Token": csrf_cookie})
     assert logout.status_code == 200
-    assert (await login(auth_client, "employee@alpha.example.com")).status_code == 200
+    assert (
+        await login(auth_client, "employee@alpha.example.com", "employee-password-123")
+    ).status_code == 200
 
 
 @pytest.mark.asyncio
 async def test_login_rejects_unknown_email_domain(auth_client: httpx.AsyncClient) -> None:
     await create_company("200000008", "admin@beta.example.com")
 
-    unknown_domain = await login(auth_client, "user@unknown.example.com")
+    unknown_domain = await login(auth_client, "user@unknown.example.com", "unknown-user-password")
 
     assert unknown_domain.status_code == 404
     assert await User.count() == 1
