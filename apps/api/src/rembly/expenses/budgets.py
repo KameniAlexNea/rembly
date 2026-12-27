@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
 
 from rembly.auth.dependencies import Authenticated, Reviewer, require_csrf
-from rembly.expenses.router import require_org_id, require_user_id
+from rembly.expenses.access import require_org_id, require_user_id
 from rembly.expenses.schemas import DecisionInput, StrictInput
 from rembly.models.base import utc_now
 from rembly.models.budget import BudgetRequest, BudgetStatus
