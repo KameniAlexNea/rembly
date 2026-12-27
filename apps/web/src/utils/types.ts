@@ -1,0 +1,77 @@
+export type Category = {
+  id: string;
+  name: string;
+  description: string;
+  requiresReceipt: boolean;
+  maxAmount: string | null;
+  active: boolean;
+};
+
+export type Expense = {
+  id: string;
+  title: string;
+  date: string;
+  categoryId: string;
+  categoryName: string;
+  amount: string;
+  currency: string;
+  description: string;
+  status: string;
+  reportId: string | null;
+  receiptId: string | null;
+};
+
+export type ReceiptInfo = {
+  id: string;
+  filename: string;
+  contentType: string;
+  size: number;
+};
+
+export type ExtractionResult = {
+  receiptId: string;
+  engine: "llm" | "fallback";
+  title: string;
+  date: string;
+  amount: string | null;
+  currency: string;
+  categoryId: string | null;
+  description: string;
+  warnings: string[];
+};
+
+export type ReportSummary = {
+  id: string;
+  title: string;
+  periodStart: string | null;
+  periodEnd: string | null;
+  status: string;
+  expenseCount: number;
+  total: string;
+  ownerEmail: string | null;
+  decisionNote: string;
+};
+
+export type ReportDetail = ReportSummary & {
+  expenses: Expense[];
+};
+
+export const CURRENCIES = ["EUR", "USD", "GBP", "CHF"] as const;
+
+export function formatDate(value: string | null): string {
+  if (!value) {
+    return "—";
+  }
+  const [year, month, day] = value.split("-");
+  if (!year || !month || !day) {
+    return value;
+  }
+  return `${day}/${month}/${year}`;
+}
+
+export function formatPeriod(start: string | null, end: string | null): string {
+  if (!start && !end) {
+    return "—";
+  }
+  return `${formatDate(start)} → ${formatDate(end)}`;
+}

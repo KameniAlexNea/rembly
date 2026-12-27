@@ -1,11 +1,9 @@
 import type { NextConfig } from "next";
 
-const privatePages = [
-  "/en/dashboard",
-  "/fr/dashboard",
-  "/en/settings",
-  "/fr/settings",
-];
+const privateSections = ["dashboard", "expenses", "reports", "reimbursements", "settings"];
+const privatePages = ["en", "fr"].flatMap((locale) =>
+  privateSections.map((section) => `/${locale}/${section}`),
+);
 
 const nextConfig: NextConfig = {
   output: "standalone",

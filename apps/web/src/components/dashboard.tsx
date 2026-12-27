@@ -1,31 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
-import { useSessionGuard } from "@/hooks/use-session-guard";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-
-type SessionUser = {
-  id: string;
-  email: string;
-  roles: string[];
-  orgId: string;
-  teamIds: string[];
-  active: boolean;
-};
-
-type Organization = {
-  id: string;
-  siren: string;
-  domain: string;
-  name: string;
-  locale: string;
-  active: boolean;
-};
+import { StatusBadge, type StatusMessages } from "@/components/status-badge";
+import { useWorkspace } from "@/hooks/use-workspace";
+import { apiFetch } from "@/utils/api";
+import { type Expense, formatDate } from "@/utils/types";
 
 type AdminUser = {
   id: string;
@@ -42,13 +24,7 @@ type Team = {
   active: boolean;
 };
 
-type TeamOption = {
-  id: string;
-  name: string;
-  selected: boolean;
-};
-
-type DashboardMessages = {
+type DashboardMessages = StatusMessages & {
   dashboard: string;
   dashboardWelcome: string;
   dashboardSubtitle: string;
@@ -59,13 +35,13 @@ type DashboardMessages = {
   signOutFailed: string;
   sidebarDashboard: string;
   sidebarExpenses: string;
-  sidebarTeams: string;
+  sidebarReports: string;
   sidebarReimbursements: string;
-  sidebarWorkspace: string;
   sidebarSettings: string;
   breadcrumbRoot: string;
   statusSelfHosted: string;
   teamSelectorLabel: string;
+  teamSelectFailed: string;
   statMembers: string;
   statActive: string;
   statTeams: string;
@@ -74,14 +50,33 @@ type DashboardMessages = {
   statPendingCount: string;
   statNoPending: string;
   pendingApprovalLabel: string;
-  teamSelectFailed: string;
+  dashboardMyExpenses: string;
+  dashboardNoExpenses: string;
+  estimatedReimbursement: string;
+  viewAll: string;
+  expenseTitle: string;
+  expenseDate: string;
+  statusColumn: string;
+  total: string;
 };
 
-function cookieValue(name: string) {
-  return document.cookie
-    .split("; ")
-    .find((entry) => entry.startsWith(`${name}=`))
-    ?.slice(name.length + 1);
+const PENDING_STATUSES = new Set(["draft", "submitted", "approved"]);
+
+function estimatedTotals(expenses: Expense[]): string {
+  const cents = new Map<string, number>();
+  for (const expense of expenses) {
+    if (!PENDING_STATUSES.has(expense.status)) {
+      continue;
+    }
+    const value = Math.round(Number(expense.amount) * 100);
+    cents.set(expense.currency, (cents.get(expense.currency) ?? 0) + value);
+  }
+  if (cents.size === 0) {
+    return "0.00 EUR";
+  }
+  return [...cents.entries()]
+    .map(([currency, value]) => `${(value / 100).toFixed(2)} ${currency}`)
+    .join(" · ");
 }
 
 export function Dashboard({
@@ -91,68 +86,33 @@ export function Dashboard({
   locale: "en" | "fr";
   messages: DashboardMessages;
 }) {
-  const [state, setState] = useState<"loading" | "ready" | "expired">("loading");
-  const [user, setUser] = useState<SessionUser | null>(null);
-  const [organization, setOrganization] = useState<Organization | null>(null);
+  const workspace = useWorkspace(locale, messages);
+  const { state, user, organization, isAdmin } = workspace;
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [availableTeams, setAvailableTeams] = useState<TeamOption[]>([]);
-  const [signingOut, setSigningOut] = useState(false);
-  const [logoutError, setLogoutError] = useState<string | null>(null);
-  const [selectingTeamId, setSelectingTeamId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const router = useRouter();
-  useSessionGuard(locale);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
 
   useEffect(() => {
+    if (state !== "ready") {
+      return;
+    }
     let active = true;
 
     async function load() {
       try {
-        const sessionResponse = await fetch(`${API_URL}/auth/session`, {
-          credentials: "include",
-        });
-        if (!sessionResponse.ok) {
-          if (active) {
-            setState("expired");
-            router.replace(`/${locale}/sign-in`);
-          }
-          return;
-        }
-        const session = (await sessionResponse.json()) as { user: SessionUser };
-        if (!active) return;
-        setUser(session.user);
-
-        const organizationResponse = await fetch(`${API_URL}/organizations/me`, {
-          credentials: "include",
-        });
-        if (organizationResponse.ok && active) {
-          setOrganization((await organizationResponse.json()) as Organization);
-        }
-
-        const teamsResponse = await fetch(`${API_URL}/auth/teams`, {
-          credentials: "include",
-        });
-        if (teamsResponse.ok && active) {
-          setAvailableTeams((await teamsResponse.json()) as TeamOption[]);
-        }
-
-        if (session.user.roles.includes("admin")) {
-          const [usersResponse, adminTeamsResponse] = await Promise.all([
-            fetch(`${API_URL}/admin/users`, { credentials: "include" }),
-            fetch(`${API_URL}/admin/teams`, { credentials: "include" }),
+        const expensesData = await apiFetch<Expense[]>("/expenses");
+        if (active) setExpenses(expensesData);
+        if (isAdmin) {
+          const [usersData, teamsData] = await Promise.all([
+            apiFetch<AdminUser[]>("/admin/users"),
+            apiFetch<Team[]>("/admin/teams"),
           ]);
           if (!active) return;
-          if (usersResponse.ok) {
-            setUsers((await usersResponse.json()) as AdminUser[]);
-          }
-          if (adminTeamsResponse.ok) {
-            setTeams((await adminTeamsResponse.json()) as Team[]);
-          }
+          setUsers(usersData);
+          setTeams(teamsData);
         }
-        if (active) setState("ready");
       } catch {
-        if (active) setState("expired");
+        // Stats and recent expenses stay empty when the workspace call fails.
       }
     }
 
@@ -160,76 +120,11 @@ export function Dashboard({
     return () => {
       active = false;
     };
-  }, [locale, router]);
+  }, [state, isAdmin]);
 
-  async function selectTeam(teamId: string) {
-    if (!teamId) {
-      return;
-    }
-    setSelectingTeamId(teamId);
-    setActionError(null);
-    try {
-      const response = await fetch(`${API_URL}/auth/team`, {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": cookieValue("rembly_csrf") ?? "",
-        },
-        body: JSON.stringify({ teamId }),
-      });
-      if (!response.ok) {
-        setActionError(messages.teamSelectFailed);
-        return;
-      }
-      const result = (await response.json()) as { teamId: string };
-      setAvailableTeams((current) =>
-        current.map((option) => ({ ...option, selected: option.id === result.teamId })),
-      );
-      setUser((current) =>
-        current ? { ...current, teamIds: [result.teamId] } : current,
-      );
-      if (user) {
-        setTeams((current) =>
-          current.map((team) => {
-            const members = team.memberIds.filter((id) => id !== user.id);
-            return team.id === result.teamId
-              ? { ...team, memberIds: [...members, user.id] }
-              : { ...team, memberIds: members };
-          }),
-        );
-      }
-    } catch {
-      setActionError(messages.teamSelectFailed);
-    } finally {
-      setSelectingTeamId(null);
-    }
-  }
-
-  async function signOut() {
-    setSigningOut(true);
-    setLogoutError(null);
-    try {
-      const response = await fetch(`${API_URL}/auth/logout`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "X-CSRF-Token": cookieValue("rembly_csrf") ?? "" },
-      });
-      if (!response.ok) {
-        setLogoutError(messages.signOutFailed);
-        return;
-      }
-      window.location.replace(`/${locale}/sign-in`);
-    } catch {
-      setLogoutError(messages.signOutFailed);
-    } finally {
-      setSigningOut(false);
-    }
-  }
-
-  const isAdmin = user?.roles.includes("admin") ?? false;
   const activeMembers = users.filter((member) => member.active).length;
   const pendingMembers = users.filter((member) => !member.active).length;
+  const recentExpenses = expenses.slice(0, 5);
 
   return (
     <AppShell
@@ -237,11 +132,11 @@ export function Dashboard({
       breadcrumb={messages.dashboard}
       locale={locale}
       messages={messages}
-      onSelectTeam={selectTeam}
-      onSignOut={signOut}
-      selectingTeamId={selectingTeamId}
-      signingOut={signingOut}
-      teams={availableTeams}
+      onSelectTeam={workspace.selectTeam}
+      onSignOut={workspace.signOut}
+      selectingTeamId={workspace.selectingTeamId}
+      signingOut={workspace.signingOut}
+      teams={workspace.teams}
       user={user}
     >
       {state === "loading" ? (
@@ -320,15 +215,75 @@ export function Dashboard({
             </div>
           ) : null}
 
-          {actionError ? (
+          <div className="grid gap-4 lg:grid-cols-[300px_1fr]">
+            <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+              <p className="text-xs font-medium text-slate-500">
+                {messages.estimatedReimbursement}
+              </p>
+              <p className="mt-3 text-2xl font-bold tracking-[-0.02em] text-slate-900">
+                {estimatedTotals(expenses)}
+              </p>
+              <Link
+                className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[var(--primary)] hover:underline"
+                href={`/${locale}/reports`}
+              >
+                {messages.sidebarReports} {"→"}
+              </Link>
+            </div>
+
+            <section className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm">
+              <div className="flex items-center justify-between gap-3 px-5 py-4">
+                <h2 className="text-sm font-bold text-slate-900">{messages.dashboardMyExpenses}</h2>
+                <Link
+                  className="text-xs font-semibold text-[var(--primary)] hover:underline"
+                  href={`/${locale}/expenses`}
+                >
+                  {messages.viewAll} {"→"}
+                </Link>
+              </div>
+              {recentExpenses.length === 0 ? (
+                <p className="px-5 pb-5 text-sm text-slate-500">{messages.dashboardNoExpenses}</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[480px] text-left text-sm">
+                    <thead className="border-y border-slate-100 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                      <tr>
+                        <th className="px-5 py-2.5 font-semibold">{messages.expenseTitle}</th>
+                        <th className="px-5 py-2.5 font-semibold">{messages.expenseDate}</th>
+                        <th className="px-5 py-2.5 text-right font-semibold">{messages.total}</th>
+                        <th className="px-5 py-2.5 font-semibold">{messages.statusColumn}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {recentExpenses.map((expense) => (
+                        <tr key={expense.id}>
+                          <td className="px-5 py-2.5 font-medium text-slate-800">
+                            {expense.title}
+                          </td>
+                          <td className="px-5 py-2.5 text-slate-600">{formatDate(expense.date)}</td>
+                          <td className="px-5 py-2.5 text-right font-semibold text-slate-800">
+                            {expense.amount} {expense.currency}
+                          </td>
+                          <td className="px-5 py-2.5">
+                            <StatusBadge messages={messages} status={expense.status} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {workspace.actionError ? (
             <p aria-live="polite" className="text-sm font-semibold text-red-700">
-              {actionError}
+              {workspace.actionError}
             </p>
           ) : null}
-
-          {logoutError ? (
+          {workspace.logoutError ? (
             <p aria-live="polite" className="text-sm font-semibold text-red-700">
-              {logoutError}
+              {workspace.logoutError}
             </p>
           ) : null}
         </>

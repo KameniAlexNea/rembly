@@ -14,9 +14,8 @@ export type ShellMessages = {
   dashboard: string;
   sidebarDashboard: string;
   sidebarExpenses: string;
-  sidebarTeams: string;
+  sidebarReports: string;
   sidebarReimbursements: string;
-  sidebarWorkspace: string;
   sidebarSettings: string;
   breadcrumbRoot: string;
   statusSelfHosted: string;
@@ -29,6 +28,8 @@ export type ShellTeam = {
   name: string;
   selected: boolean;
 };
+
+export type NavKey = "dashboard" | "expenses" | "reports" | "reimbursements" | "settings";
 
 function formatRole(role: string) {
   return role.charAt(0).toUpperCase() + role.slice(1);
@@ -56,7 +57,7 @@ export function AppShell({
   locale: "en" | "fr";
   messages: ShellMessages;
   user: ShellUser | null;
-  activeNav: "dashboard" | "settings";
+  activeNav: NavKey;
   breadcrumb: string;
   signingOut: boolean;
   onSignOut: () => void;
@@ -72,12 +73,23 @@ export function AppShell({
       href: `/${locale}/dashboard`,
       active: activeNav === "dashboard",
     },
-    { label: messages.sidebarExpenses, active: false },
-    { label: messages.sidebarReimbursements, active: false },
+    {
+      label: messages.sidebarExpenses,
+      href: `/${locale}/expenses`,
+      active: activeNav === "expenses",
+    },
+    {
+      label: messages.sidebarReports,
+      href: `/${locale}/reports`,
+      active: activeNav === "reports",
+    },
+    {
+      label: messages.sidebarReimbursements,
+      href: `/${locale}/reimbursements`,
+      active: activeNav === "reimbursements",
+    },
     ...(isAdmin
       ? [
-          { label: messages.sidebarTeams, active: false },
-          { label: messages.sidebarWorkspace, active: false },
           {
             label: messages.sidebarSettings,
             href: `/${locale}/settings`,
