@@ -5,14 +5,16 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { Modal } from "@/components/modal";
+import { ReportHistory } from "@/components/report-history";
 import { StatusBadge, type StatusMessages } from "@/components/status-badge";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { apiFetch } from "@/utils/api";
+import { apiFetch, apiFetchBlob } from "@/utils/api";
 import {
   type Expense,
   type ReportDetail,
   type ReportSummary,
   formatDate,
+  formatDateTime,
   formatPeriod,
 } from "@/utils/types";
 
@@ -69,7 +71,30 @@ type ReportsMessages = StatusMessages & {
   reportActionFailed: string;
   noAttachableExpenses: string;
   decisionNote: string;
+  reportDescription: string;
+  reportDescriptionPlaceholder: string;
+  reportSearchPlaceholder: string;
+  reportExport: string;
+  reportExportFailed: string;
+  noMatchingReports: string;
+  reportHistory: string;
+  eventCreated: string;
+  eventSubmitted: string;
+  eventApproved: string;
+  eventRejected: string;
+  eventReimbursed: string;
+  validatorLabel: string;
+  decidedBy: string;
+  filterAll: string;
+  filterDraft: string;
+  filterSubmitted: string;
+  filterApproved: string;
+  filterRejected: string;
+  filterReimbursed: string;
 };
+
+const REPORT_FILTERS = ["all", "draft", "submitted", "approved", "rejected", "reimbursed"] as const;
+type ReportFilter = (typeof REPORT_FILTERS)[number];
 
 export function Reports({
   locale,
@@ -88,12 +113,16 @@ export function Reports({
   const [selectedExpenseId, setSelectedExpenseId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [createTitle, setCreateTitle] = useState("");
+  const [createDescription, setCreateDescription] = useState("");
   const [createStart, setCreateStart] = useState("");
   const [createEnd, setCreateEnd] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<ReportFilter>("all");
+  const [exporting, setExporting] = useState(false);
 
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
@@ -157,12 +186,14 @@ export function Reports({
         method: "POST",
         body: {
           title: createTitle,
+          description: createDescription,
           periodStart: createStart || null,
           periodEnd: createEnd || null,
         },
       });
       setCreateOpen(false);
       setCreateTitle("");
+      setCreateDescription("");
       setCreateStart("");
       setCreateEnd("");
       refresh();
@@ -243,6 +274,41 @@ export function Reports({
     }
   }
 
+  async function exportReports() {
+    setExporting(true);
+    setError(null);
+    try {
+      const blob = await apiFetchBlob("/reports/export");
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "rembly-reports.csv";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError(messages.reportExportFailed);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const query = search.trim().toLocaleLowerCase();
+  const visibleReports = reports.filter((report) => {
+    const matchesStatus = statusFilter === "all" || report.status === statusFilter;
+    const matchesSearch =
+      query.length === 0 ||
+      report.title.toLocaleLowerCase().includes(query) ||
+      report.description.toLocaleLowerCase().includes(query);
+    return matchesStatus && matchesSearch;
+  });
+  const filterLabel: Record<ReportFilter, string> = {
+    all: messages.filterAll,
+    draft: messages.filterDraft,
+    submitted: messages.filterSubmitted,
+    approved: messages.filterApproved,
+    rejected: messages.filterRejected,
+    reimbursed: messages.filterReimbursed,
+  };
   const isDetailDraft = detail?.status === "draft";
 
   return (
@@ -293,6 +359,43 @@ export function Reports({
             </button>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {REPORT_FILTERS.map((key) => (
+                <button
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                    statusFilter === key
+                      ? "bg-[var(--primary)] text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:border-[var(--primary)]"
+                  }`}
+                  key={key}
+                  onClick={() => setStatusFilter(key)}
+                  type="button"
+                >
+                  {filterLabel[key]}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                aria-label={messages.reportSearchPlaceholder}
+                className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={messages.reportSearchPlaceholder}
+                type="search"
+                value={search}
+              />
+              <button
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-60"
+                disabled={exporting || reports.length === 0}
+                onClick={exportReports}
+                type="button"
+              >
+                {messages.reportExport}
+              </button>
+            </div>
+          </div>
+
           {error ? (
             <p aria-live="polite" className="text-sm font-semibold text-red-700">
               {error}
@@ -314,6 +417,8 @@ export function Reports({
               <p className="p-6 text-sm text-slate-500">{messages.loading}</p>
             ) : reports.length === 0 ? (
               <p className="p-6 text-sm text-slate-500">{messages.noReports}</p>
+            ) : visibleReports.length === 0 ? (
+              <p className="p-6 text-sm text-slate-500">{messages.noMatchingReports}</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[720px] text-left text-sm">
@@ -328,7 +433,7 @@ export function Reports({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {reports.map((report) => (
+                    {visibleReports.map((report) => (
                       <tr key={report.id}>
                         <td className="px-4 py-3 font-semibold text-slate-800">{report.title}</td>
                         <td className="px-4 py-3 text-slate-600">
@@ -373,6 +478,17 @@ export function Reports({
                     onChange={(event) => setCreateTitle(event.target.value)}
                     required
                     value={createTitle}
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-slate-600">
+                  {messages.reportDescription}
+                  <textarea
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-800"
+                    maxLength={1000}
+                    onChange={(event) => setCreateDescription(event.target.value)}
+                    placeholder={messages.reportDescriptionPlaceholder}
+                    rows={2}
+                    value={createDescription}
                   />
                 </label>
                 <div className="grid grid-cols-2 gap-3">
@@ -437,11 +553,35 @@ export function Reports({
                 </span>
               </div>
 
-              {detail.decisionNote ? (
-                <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                  <span className="font-semibold">{messages.decisionNote} : </span>
-                  {detail.decisionNote}
+              {detail.description ? (
+                <p className="mt-3 text-sm text-slate-600">{detail.description}</p>
+              ) : null}
+
+              {detail.validatorEmail ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  <span className="font-semibold">{messages.validatorLabel} : </span>
+                  {detail.validatorEmail}
                 </p>
+              ) : null}
+
+              {detail.decidedByEmail || detail.decisionNote ? (
+                <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                  {detail.decidedByEmail ? (
+                    <p>
+                      <span className="font-semibold">{messages.decidedBy} : </span>
+                      {detail.decidedByEmail}
+                      {detail.decidedAt
+                        ? ` · ${formatDateTime(detail.decidedAt, locale)}`
+                        : ""}
+                    </p>
+                  ) : null}
+                  {detail.decisionNote ? (
+                    <p className="mt-1">
+                      <span className="font-semibold">{messages.decisionNote} : </span>
+                      {detail.decisionNote}
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
 
               {detail.expenses.length === 0 ? (
@@ -531,6 +671,8 @@ export function Reports({
                   </div>
                 </>
               ) : null}
+
+              <ReportHistory events={detail.events} locale={locale} messages={messages} />
             </Modal>
           ) : null}
         </>

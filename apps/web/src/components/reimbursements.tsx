@@ -4,10 +4,17 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
 import { Modal } from "@/components/modal";
+import { ReportHistory } from "@/components/report-history";
 import { StatusBadge, type StatusMessages } from "@/components/status-badge";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { apiFetch } from "@/utils/api";
-import { type ReportDetail, type ReportSummary, formatDate, formatPeriod } from "@/utils/types";
+import { apiFetch, apiFetchBlob } from "@/utils/api";
+import {
+  type ReportDetail,
+  type ReportSummary,
+  formatDate,
+  formatDateTime,
+  formatPeriod,
+} from "@/utils/types";
 
 type ReimbursementsMessages = StatusMessages & {
   dashboard: string;
@@ -60,6 +67,19 @@ type ReimbursementsMessages = StatusMessages & {
   expenseTitle: string;
   expenseCategory: string;
   expenseDate: string;
+  reportDescription: string;
+  reportSearchPlaceholder: string;
+  reportExport: string;
+  reportExportFailed: string;
+  noMatchingReports: string;
+  reportHistory: string;
+  eventCreated: string;
+  eventSubmitted: string;
+  eventApproved: string;
+  eventRejected: string;
+  eventReimbursed: string;
+  validatorLabel: string;
+  decidedBy: string;
 };
 
 const FILTERS = ["all", "submitted", "approved", "reimbursed", "rejected"] as const;
@@ -81,6 +101,8 @@ export function Reimbursements({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((value) => value + 1), []);
@@ -140,7 +162,37 @@ export function Reimbursements({
     }
   }
 
-  const visible = reports.filter((report) => filter === "all" || report.status === filter);
+  async function exportReports() {
+    setExporting(true);
+    setError(null);
+    try {
+      const path = isReviewer
+        ? `/admin/reports/export${filter === "all" ? "" : `?status=${filter}`}`
+        : "/reports/export";
+      const blob = await apiFetchBlob(path);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "rembly-reports.csv";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError(messages.reportExportFailed);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  const query = search.trim().toLocaleLowerCase();
+  const visible = reports.filter((report) => {
+    const matchesStatus = filter === "all" || report.status === filter;
+    const matchesSearch =
+      query.length === 0 ||
+      report.title.toLocaleLowerCase().includes(query) ||
+      report.description.toLocaleLowerCase().includes(query) ||
+      (report.ownerEmail ?? "").toLocaleLowerCase().includes(query);
+    return matchesStatus && matchesSearch;
+  });
   const filterLabel: Record<Filter, string> = {
     all: messages.filterAll,
     submitted: messages.filterSubmitted,
@@ -191,24 +243,46 @@ export function Reimbursements({
             </p>
           </div>
 
-          {isReviewer ? (
-            <div className="flex flex-wrap gap-2">
-              {FILTERS.map((key) => (
-                <button
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                    filter === key
-                      ? "bg-[var(--primary)] text-white"
-                      : "border border-slate-200 bg-white text-slate-600 hover:border-[var(--primary)]"
-                  }`}
-                  key={key}
-                  onClick={() => setFilter(key)}
-                  type="button"
-                >
-                  {filterLabel[key]}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {isReviewer ? (
+              <div className="flex flex-wrap gap-2">
+                {FILTERS.map((key) => (
+                  <button
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                      filter === key
+                        ? "bg-[var(--primary)] text-white"
+                        : "border border-slate-200 bg-white text-slate-600 hover:border-[var(--primary)]"
+                    }`}
+                    key={key}
+                    onClick={() => setFilter(key)}
+                    type="button"
+                  >
+                    {filterLabel[key]}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span />
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                aria-label={messages.reportSearchPlaceholder}
+                className="w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={messages.reportSearchPlaceholder}
+                type="search"
+                value={search}
+              />
+              <button
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)] disabled:opacity-60"
+                disabled={exporting || reports.length === 0}
+                onClick={exportReports}
+                type="button"
+              >
+                {messages.reportExport}
+              </button>
             </div>
-          ) : null}
+          </div>
 
           {error ? (
             <p aria-live="polite" className="text-sm font-semibold text-red-700">
@@ -229,10 +303,12 @@ export function Reimbursements({
           <section className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm">
             {loading ? (
               <p className="p-6 text-sm text-slate-500">{messages.loading}</p>
-            ) : visible.length === 0 ? (
+            ) : reports.length === 0 ? (
               <p className="p-6 text-sm text-slate-500">
                 {isReviewer ? messages.noReportsInQueue : messages.noSubmittedReports}
               </p>
+            ) : visible.length === 0 ? (
+              <p className="p-6 text-sm text-slate-500">{messages.noMatchingReports}</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] text-left text-sm">
@@ -314,6 +390,17 @@ export function Reimbursements({
                 <span className="font-semibold text-slate-800">{detail.total} EUR</span>
               </div>
 
+              {detail.description ? (
+                <p className="mt-3 text-sm text-slate-600">{detail.description}</p>
+              ) : null}
+
+              {detail.validatorEmail ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  <span className="font-semibold">{messages.validatorLabel} : </span>
+                  {detail.validatorEmail}
+                </p>
+              ) : null}
+
               <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
@@ -386,11 +473,27 @@ export function Reimbursements({
                 </div>
               ) : null}
 
-              {detail.decisionNote ? (
-                <p className="mt-3 text-xs text-slate-500">
-                  {messages.decisionNote} : {detail.decisionNote}
-                </p>
+              {detail.decisionNote || detail.decidedByEmail ? (
+                <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                  {detail.decidedByEmail ? (
+                    <p>
+                      <span className="font-semibold">{messages.decidedBy} : </span>
+                      {detail.decidedByEmail}
+                      {detail.decidedAt
+                        ? ` · ${formatDateTime(detail.decidedAt, locale)}`
+                        : ""}
+                    </p>
+                  ) : null}
+                  {detail.decisionNote ? (
+                    <p className="mt-1">
+                      <span className="font-semibold">{messages.decisionNote} : </span>
+                      {detail.decisionNote}
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
+
+              <ReportHistory events={detail.events} locale={locale} messages={messages} />
             </Modal>
           ) : null}
         </>

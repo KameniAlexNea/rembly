@@ -75,16 +75,28 @@ export type ExtractionResult = {
   warnings: string[];
 };
 
+export type ReportEvent = {
+  type: string;
+  at: string;
+  actorEmail: string | null;
+  note: string;
+};
+
 export type ReportSummary = {
   id: string;
   title: string;
+  description: string;
   periodStart: string | null;
   periodEnd: string | null;
   status: string;
   expenseCount: number;
   total: string;
   ownerEmail: string | null;
+  validatorEmail: string | null;
+  decidedAt: string | null;
+  decidedByEmail: string | null;
   decisionNote: string;
+  events: ReportEvent[];
 };
 
 export type ReportDetail = ReportSummary & {
@@ -92,6 +104,23 @@ export type ReportDetail = ReportSummary & {
 };
 
 export const CURRENCIES = ["EUR", "USD", "GBP", "CHF"] as const;
+
+export function formatDateTime(value: string | null, locale: "en" | "fr"): string {
+  if (!value) {
+    return "—";
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat(locale === "fr" ? "fr-FR" : "en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(parsed);
+}
 
 export function formatDate(value: string | null): string {
   if (!value) {
