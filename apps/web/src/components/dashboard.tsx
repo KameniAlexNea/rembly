@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { useSessionGuard } from "@/hooks/use-session-guard";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -101,6 +102,7 @@ export function Dashboard({
   const [selectingTeamId, setSelectingTeamId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const router = useRouter();
+  useSessionGuard(locale);
 
   useEffect(() => {
     let active = true;
@@ -111,7 +113,10 @@ export function Dashboard({
           credentials: "include",
         });
         if (!sessionResponse.ok) {
-          if (active) setState("expired");
+          if (active) {
+            setState("expired");
+            router.replace(`/${locale}/sign-in`);
+          }
           return;
         }
         const session = (await sessionResponse.json()) as { user: SessionUser };
@@ -155,7 +160,7 @@ export function Dashboard({
     return () => {
       active = false;
     };
-  }, []);
+  }, [locale, router]);
 
   async function selectTeam(teamId: string) {
     if (!teamId) {
@@ -214,7 +219,7 @@ export function Dashboard({
         setLogoutError(messages.signOutFailed);
         return;
       }
-      router.replace(`/${locale}/sign-in`);
+      window.location.replace(`/${locale}/sign-in`);
     } catch {
       setLogoutError(messages.signOutFailed);
     } finally {
