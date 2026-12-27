@@ -18,10 +18,43 @@ type RegisterOrganizationMessages = {
   createAccount: string;
   creatingAccount: string;
   organizationTaken: string;
+  sirenTaken: string;
+  domainTaken: string;
   publicDomain: string;
+  invalidSiren: string;
+  invalidDomain: string;
+  invalidAdminEmail: string;
   registerTerms: string;
   registrationFailed: string;
 };
+
+type ValidationIssue = {
+  loc?: Array<string | number>;
+  msg?: string;
+};
+
+type ValidationErrorBody = {
+  detail?: ValidationIssue[];
+};
+
+function isValidSiren(value: string) {
+  if (!/^[0-9]{9}$/.test(value)) {
+    return false;
+  }
+  let total = 0;
+  const digits = value.split("").reverse();
+  for (let index = 0; index < digits.length; index += 1) {
+    let digit = Number(digits[index]);
+    if (index % 2 === 1) {
+      digit *= 2;
+      if (digit > 9) {
+        digit -= 9;
+      }
+    }
+    total += digit;
+  }
+  return total % 10 === 0;
+}
 
 const PUBLIC_EMAIL_PROVIDER_LABELS = new Set([
   "aol",
@@ -67,6 +100,7 @@ export function RegisterOrganizationForm({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [siren, setSiren] = useState("");
   const router = useRouter();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -76,6 +110,10 @@ export function RegisterOrganizationForm({
     const domain = String(values.get("domain") ?? "");
     if (isPublicEmailDomain(domain)) {
       setError(messages.publicDomain);
+      return;
+    }
+    if (!isValidSiren(siren)) {
+      setError(messages.invalidSiren);
       return;
     }
     setSubmitting(true);
@@ -88,7 +126,7 @@ export function RegisterOrganizationForm({
           credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            siren: values.get("siren"),
+            siren,
             domain,
             organizationName: values.get("organizationName"),
             email: values.get("email"),
@@ -102,7 +140,34 @@ export function RegisterOrganizationForm({
         router.push(`/${locale}/dashboard`);
         return;
       }
-      setError(response.status === 409 ? messages.organizationTaken : messages.registrationFailed);
+      if (response.status === 409) {
+        const payload = (await response.json().catch(() => null)) as { detail?: string } | null;
+        if (payload?.detail?.includes("SIREN")) {
+          setError(messages.sirenTaken);
+        } else if (payload?.detail?.includes("domain")) {
+          setError(messages.domainTaken);
+        } else {
+          setError(messages.organizationTaken);
+        }
+        return;
+      }
+      if (response.status === 422) {
+        const payload = (await response.json().catch(() => null)) as ValidationErrorBody | null;
+        const issue = payload?.detail?.[0];
+        const location = issue?.loc ?? [];
+        const field = location[location.length - 1];
+        if (field === "siren") {
+          setError(messages.invalidSiren);
+        } else if (field === "domain") {
+          setError(messages.invalidDomain);
+        } else if (field === "email") {
+          setError(messages.invalidAdminEmail);
+        } else {
+          setError(messages.registrationFailed);
+        }
+        return;
+      }
+      setError(messages.registrationFailed);
     } catch {
       setError(messages.registrationFailed);
     } finally {
@@ -152,11 +217,15 @@ export function RegisterOrganizationForm({
             name="siren"
             autoComplete="off"
             inputMode="numeric"
-            maxLength={9}
+            maxLength={15}
             minLength={9}
+            onChange={(event) =>
+              setSiren(event.target.value.replace(/\D/g, "").slice(0, 9))
+            }
             pattern="[0-9]{9}"
             placeholder={messages.sirenPlaceholder}
             required
+            value={siren}
           />
         </div>
         <p className="mt-1.5 text-[11px] text-slate-500">{messages.sirenHint}</p>

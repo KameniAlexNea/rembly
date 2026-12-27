@@ -21,6 +21,7 @@ type SignInMessages = {
   signInEmailLabel: string;
   signInEmailPlaceholder: string;
   signInHelper: string;
+  passwordFirstSignInHint: string;
 };
 
 type SignInMode = "employee" | "admin";
@@ -55,12 +56,10 @@ export function SignInForm({
     setSubmitting(true);
     setError(null);
     const values = new FormData(event.currentTarget);
-    const body: { email: FormDataEntryValue | null; password?: FormDataEntryValue | null } = {
+    const body = {
       email: values.get("email"),
+      password: values.get("password"),
     };
-    if (mode === "admin") {
-      body.password = values.get("password");
-    }
 
     try {
       const response = await fetch(
@@ -174,31 +173,32 @@ export function SignInForm({
         </div>
       </div>
 
-      {mode === "admin" ? (
-        <div>
-          <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="password">
-            {messages.password}
-          </label>
-          <div className="relative">
-            <FieldIcon>
-              <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-                <rect height="10" rx="2" width="16" x="4" y="10" />
-                <path d="M8 10V7a4 4 0 0 1 8 0v3" strokeLinecap="round" />
-              </svg>
-            </FieldIcon>
-            <input
-              className={inputClass}
-              id="password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              maxLength={1024}
-              required
-            />
-          </div>
-          <p className="mt-1.5 text-[11px] text-slate-500">{messages.passwordOptionalHint}</p>
+      <div>
+        <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="password">
+          {messages.password}
+        </label>
+        <div className="relative">
+          <FieldIcon>
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
+              <rect height="10" rx="2" width="16" x="4" y="10" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3" strokeLinecap="round" />
+            </svg>
+          </FieldIcon>
+          <input
+            className={inputClass}
+            id="password"
+            name="password"
+            type="password"
+            autoComplete={mode === "admin" ? "current-password" : "new-password"}
+            maxLength={1024}
+            minLength={12}
+            required
+          />
         </div>
-      ) : null}
+        <p className="mt-1.5 text-[11px] text-slate-500">
+          {mode === "admin" ? messages.passwordOptionalHint : messages.passwordFirstSignInHint}
+        </p>
+      </div>
 
       <div aria-live="polite" className="min-h-5 text-xs font-semibold text-red-700">
         {error}
