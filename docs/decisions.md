@@ -63,3 +63,11 @@ Mirroring the concepts from the Expensya admin tour (which is a corporate-card f
 - Spending policies are layered: company policy (default currency, country, foreign-currency and abroad allowances) → per-member overrides (limit over a rolling window, allowed categories, allow/block/inherit) → per-category limits (per-expense maximum and rolling-period cap). All checks run server-side on expense creation and updates.
 - The role matrix (Admin / Reviewer / Employee) is shown in settings; reimburse, categories, policy, mileage rates, members and roles remain admin-only.
 - Not applicable and intentionally skipped: payment cards, bank accounts, transactions, SMS confirmation and physical card ordering.
+
+## 15. Report life cycle: description, history, validator, exports
+
+Mirroring the Expensya report tour, an expense report carries a description and an append-only `events` history (`created`, `submitted`, `approved`, `rejected`, `reimbursed`) with timestamps, actor and decision note. Reports created before the history existed fall back to a synthesized timeline built from `createdAt`/`submittedAt`/`decidedAt`, so no migration is needed.
+
+Submitting a report assigns a validator: a reviewer who shares a team with the owner is preferred, otherwise any active reviewer of the company; admins can always decide, other reviewers get a 403 when the report is assigned to someone else.
+
+Both report lists support search, status filters and CSV export served by the API (`/reports/export`, `/admin/reports/export?status=`), so finance teams can pull the queue with the same filters they see on screen.

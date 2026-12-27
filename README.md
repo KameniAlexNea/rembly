@@ -47,6 +47,8 @@ Register your company workspace and its first administrator at <http://localhost
 - Admins can grant the **reviewer** (`Validateur`) role to any member in **Paramètres → Membres**. Reviewers see the same review queue and can approve or reject submitted reports, while only admins can reimburse and manage categories, members, and settings.
 - **Mileage allowances:** admins define the mileage rate table (`Barème kilométrique` / Rates and Vehicles) in settings; employees add a mileage expense from **Ajouter → Indemnités kilométriques** (vehicle type × distance, amount computed server-side).
 - **Budgets:** employees request an upfront budget from **Budgets**, reviewers approve or reject it, and approved budgets can be attached to expenses; the API blocks spending beyond the remaining budget.
+- **Expense reports:** employees group draft expenses into named reports with a description, submit them, and follow the audit trail (created, submitted, approved/rejected, reimbursed) with the decision note. Submitting assigns a validator — a reviewer from the owner's team when possible, otherwise any reviewer — and only that validator (or an admin) can decide on the report.
+- **Lists and exports:** report lists support search, status filters and CSV export (`/reports/export` for employees, `/admin/reports/export?status=` for reviewers).
 - **Spending policies:** besides the company policy, admins can set per-member overrides (spending limit over a rolling period, allowed categories, foreign-currency and abroad allow/block/inherit) and per-category limits over a rolling period; all are enforced by the API, and the **Rôles et permissions** matrix in settings documents who can do what.
 - New companies receive default categories in their workspace locale.
 
