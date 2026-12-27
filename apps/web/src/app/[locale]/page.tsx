@@ -21,7 +21,7 @@ export default async function LandingPage({
   return (
     <main className="flex min-h-screen flex-col bg-[#f7faf8] text-slate-900">
       <header className="border-b border-slate-200/70 bg-white/80 backdrop-blur">
-        <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-6 px-5">
+        <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-6 px-6 sm:px-10 lg:px-14">
           <div className="flex items-center gap-8">
             <Link className="flex items-center gap-2 text-lg font-bold tracking-tight" href={`/${locale}`}>
               <span className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--primary)]">
@@ -78,7 +78,7 @@ export default async function LandingPage({
 
       <section className="relative flex-1 overflow-hidden">
         <div className="pointer-events-none absolute -right-40 top-0 h-[420px] w-[620px] rounded-full bg-[var(--accent)]/15 blur-3xl" />
-        <div className="relative mx-auto grid w-full max-w-7xl items-center gap-12 px-5 py-12 lg:grid-cols-[1.02fr_0.98fr] lg:py-16">
+        <div className="relative mx-auto grid w-full max-w-7xl items-center gap-12 px-6 py-12 sm:px-10 lg:px-14 lg:grid-cols-[1.02fr_0.98fr] lg:py-16">
           <div>
             <p className="inline-flex items-center gap-2 rounded-full border border-[#bfe3cd] bg-[#e8f6ee] px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-[var(--primary)]">
               <span aria-hidden="true">✦</span>
@@ -296,7 +296,7 @@ export default async function LandingPage({
       </section>
 
       <footer className="border-t border-slate-200/70 bg-white/60">
-        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-5 text-xs text-slate-500">
+        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5 sm:px-10 lg:px-14 text-xs text-slate-500">
           <p>
             <span className="font-bold text-slate-800">rembly</span> · {messages.footerTagline}
           </p>
