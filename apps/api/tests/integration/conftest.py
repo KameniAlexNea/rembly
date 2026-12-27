@@ -39,6 +39,9 @@ async def auth_client() -> AsyncIterator[httpx.AsyncClient]:
         MONGODB_URI=MongoDsn(TEST_MONGODB_URI),
         SESSION_SECRET="integration-test-session-secret-32-characters",
         WEB_ORIGIN="http://localhost:3000",
+        LLM_MODEL="",
+        LLM_API_KEY="",
+        LLM_API_BASE="",
     )
     client: AsyncMongoClient[dict[str, object]] = AsyncMongoClient(str(settings.mongodb_uri))
     try:

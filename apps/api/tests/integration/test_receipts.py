@@ -6,6 +6,8 @@ from rembly.expenses.storage import MAX_RECEIPT_BYTES
 from tests.integration.test_authentication import create_company, login
 from tests.integration.test_expenses import register_employee
 
+PDF_BYTES = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+
 PNG_BYTES = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
     "0000000a49444154789c6300010000050001a5f645400000000049454e44ae426082"
@@ -117,6 +119,22 @@ async def test_receipt_upload_extraction_and_expense(auth_client: httpx.AsyncCli
     expense_body = expense.json()
     assert expense_body["receiptId"] == receipt["id"]
     assert expense_body["status"] == "draft"
+
+    pdf_upload = await auth_client.post(
+        "/expenses/receipts",
+        headers={"X-CSRF-Token": csrf},
+        files={"file": ("invoice-taxi.pdf", PDF_BYTES, "application/pdf")},
+    )
+    assert pdf_upload.status_code == 201
+    pdf_receipt = pdf_upload.json()
+    assert pdf_receipt["contentType"] == "application/pdf"
+    pdf_extract = await auth_client.post(
+        f"/expenses/receipts/{pdf_receipt['id']}/extract",
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert pdf_extract.status_code == 200
+    assert pdf_extract.json()["engine"] == "fallback"
+    assert pdf_extract.json()["title"] == "invoice taxi"
 
     unknown_receipt = await auth_client.post(
         "/expenses",

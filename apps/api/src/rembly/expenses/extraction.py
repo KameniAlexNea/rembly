@@ -1,22 +1,21 @@
-import asyncio
 import base64
 import datetime
 import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any
 
-import httpx
-from pypdf import PdfReader
+import litellm
+from litellm import acompletion
 
 from rembly.config import Settings
-from rembly.money import parse_amount
+from rembly.money import format_amount, parse_amount
 
-MAX_PDF_TEXT = 6000
-MAX_PDF_PAGES = 5
+litellm.drop_params = True
+litellm.suppress_debug_info = True
+
 AMOUNT_PATTERN = re.compile(r"\d{1,3}(?:[ .,]\d{3})*[.,]\d{2}|\d+[.,]\d{2}")
 ISO_DATE_PATTERN = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 LOCAL_DATE_PATTERN = re.compile(r"(\d{2})[/.-](\d{2})[/.-](\d{4})")
@@ -62,20 +61,6 @@ class Extraction:
     warnings: list[str] = field(default_factory=list)
 
 
-def _pdf_text(data: bytes) -> str:
-    try:
-        reader = PdfReader(BytesIO(data))
-    except Exception:
-        return ""
-    parts: list[str] = []
-    for page in reader.pages[:MAX_PDF_PAGES]:
-        try:
-            parts.append(page.extract_text() or "")
-        except Exception:
-            continue
-    return "\n".join(parts)[:MAX_PDF_TEXT]
-
-
 def _clean_title(filename: str) -> str:
     stem = PurePosixPath(filename).stem
     cleaned = re.sub(r"[-_]+", " ", stem).strip()
@@ -105,18 +90,24 @@ def _parse_amount(raw: object) -> str | None:
         raw = f"{raw:.2f}"
     if not isinstance(raw, str):
         return None
-    match = AMOUNT_PATTERN.search(raw)
-    if match is None:
-        return None
-    candidate = match.group(0).replace(" ", "").replace(",", ".")
+    candidate: str | None = None
+    compact = raw.strip().replace(" ", "")
+    for value in (compact, compact.replace(",", ".")):
+        if re.fullmatch(r"\d+(?:\.\d+)?", value):
+            candidate = value
+            break
+    if candidate is None:
+        match = AMOUNT_PATTERN.search(raw)
+        if match is None:
+            return None
+        candidate = match.group(0).replace(" ", "").replace(",", ".")
     if candidate.count(".") > 1:
         parts = candidate.split(".")
         candidate = "".join(parts[:-1]) + "." + parts[-1]
     try:
-        parse_amount(candidate)
+        return format_amount(parse_amount(candidate))
     except ValueError:
         return None
-    return candidate
 
 
 def _parse_currency(raw: object) -> str:
@@ -176,51 +167,29 @@ def _score_category(match_text: str, categories: list[CategorySpec]) -> str | No
 def _heuristics(
     *,
     filename: str,
-    text: str,
     categories: list[CategorySpec],
     today: datetime.date,
 ) -> dict[str, Any]:
-    haystack = f"{filename}\n{text}"
-    lowered = haystack.casefold()
-
     date = today
     for pattern in (ISO_DATE_PATTERN, LOCAL_DATE_PATTERN):
-        found = pattern.search(text) or pattern.search(filename)
+        found = pattern.search(filename)
         if found:
             date = _parse_date(found.group(0), today=today)
             break
 
-    amount: str | None = None
-    keywords = ("total", "ttc", "montant", "amount", "net à payer")
-    for keyword in keywords:
-        position = lowered.find(keyword)
-        if position == -1:
-            continue
-        window = text[position : position + 60]
-        match = AMOUNT_PATTERN.search(window)
-        if match is not None:
-            amount = _parse_amount(match.group(0))
-            if amount is not None:
-                break
-    if amount is None:
-        matches = AMOUNT_PATTERN.findall(text)
-        if matches:
-            amount = _parse_amount(matches[-1])
-    if amount is None:
-        amount = _parse_amount(filename)
-
     currency = "EUR"
+    upper = filename.upper()
     for code, symbol in (("EUR", "€"), ("USD", "$"), ("GBP", "£")):
-        if symbol in haystack or code in haystack.upper():
+        if symbol in filename or code in upper:
             currency = code
             break
 
     return {
         "title": _clean_title(filename),
         "date": date.isoformat(),
-        "amount": amount,
+        "amount": _parse_amount(filename),
         "currency": currency,
-        "categoryId": _score_category(haystack, categories),
+        "categoryId": _score_category(filename, categories),
         "description": _clean_title(filename),
     }
 
@@ -289,7 +258,6 @@ def _build_user_content(
     *,
     filename: str,
     content_type: str,
-    text: str,
     categories: list[CategorySpec],
 ) -> list[dict[str, Any]]:
     lines = ["Administrator-configured expense categories:"]
@@ -306,13 +274,21 @@ def _build_user_content(
     lines.append("")
     lines.append(f"Receipt filename: {filename}")
     lines.append(f"Receipt content type: {content_type}")
-    if text:
-        lines.append("Extracted receipt text:")
-        lines.append(text)
-    elif content_type == "application/pdf":
-        lines.append("The PDF contains no extractable text; infer from the filename if possible.")
-    payload: list[dict[str, Any]] = [{"type": "text", "text": "\n".join(lines)}]
-    return payload
+    lines.append("The receipt document is attached to this message. Read it directly.")
+    return [{"type": "text", "text": "\n".join(lines)}]
+
+
+def _attachment_part(content_type: str, data: bytes) -> dict[str, Any]:
+    encoded = base64.b64encode(data).decode("ascii")
+    if content_type == "application/pdf":
+        return {
+            "type": "file",
+            "file": {"file_data": f"data:application/pdf;base64,{encoded}"},
+        }
+    return {
+        "type": "image_url",
+        "image_url": {"url": f"data:{content_type};base64,{encoded}"},
+    }
 
 
 async def _call_llm(
@@ -320,48 +296,28 @@ async def _call_llm(
     *,
     filename: str,
     content_type: str,
-    text: str,
     data: bytes,
     categories: list[CategorySpec],
 ) -> dict[str, Any] | None:
-    base_url = (settings.llm_base_url or "").rstrip("/")
-    api_key = settings.llm_api_key or ""
-    if not base_url or not api_key:
-        return None
     content = _build_user_content(
         filename=filename,
         content_type=content_type,
-        text=text,
         categories=categories,
     )
-    if content_type.startswith("image/"):
-        encoded = base64.b64encode(data).decode("ascii")
-        content.append(
-            {"type": "image_url", "image_url": {"url": f"data:{content_type};base64,{encoded}"}}
-        )
-    payload: dict[str, Any] = {
-        "model": settings.llm_model,
-        "temperature": 0,
-        "response_format": {"type": "json_object"},
-        "messages": [
+    content.append(_attachment_part(content_type, data))
+    response = await acompletion(
+        model=settings.llm_model,
+        messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": content},
         ],
-    }
-    headers = {"Authorization": f"Bearer {api_key}"}
-    url = f"{base_url}/chat/completions"
-    async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
-        response = await client.post(url, headers=headers, json=payload)
-        if response.status_code in (400, 422):
-            payload.pop("response_format", None)
-            response = await client.post(url, headers=headers, json=payload)
-    if response.status_code != 200:
-        return None
-    try:
-        body = response.json()
-        content_value = body["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError):
-        return None
+        temperature=0,
+        response_format={"type": "json_object"},
+        api_key=settings.llm_api_key or None,
+        api_base=settings.llm_api_base or None,
+        timeout=settings.llm_timeout_seconds,
+    )
+    content_value = response.choices[0].message.content
     if not isinstance(content_value, str):
         return None
     return _parse_json_object(content_value)
@@ -376,23 +332,19 @@ async def extract_expense(
     categories: list[CategorySpec],
 ) -> Extraction:
     today = datetime.datetime.now(datetime.UTC).date()
-    text = ""
-    if content_type == "application/pdf":
-        text = await asyncio.to_thread(_pdf_text, data)
 
     warnings: list[str] = []
     parsed: dict[str, Any] | None = None
-    if settings.llm_base_url and settings.llm_api_key:
+    if settings.llm_model.strip():
         try:
             parsed = await _call_llm(
                 settings,
                 filename=filename,
                 content_type=content_type,
-                text=text,
                 data=data,
                 categories=categories,
             )
-        except httpx.HTTPError:
+        except Exception:
             parsed = None
         if parsed is None:
             warnings.append("llm_failed")
@@ -401,7 +353,6 @@ async def extract_expense(
 
     raw = parsed if parsed is not None else _heuristics(
         filename=filename,
-        text=text,
         categories=categories,
         today=today,
     )

@@ -24,7 +24,7 @@ The initial authentication provider will use a modern password hash and server-s
 
 Instance operators declare providers in a file with environment-variable references. Company admins choose an allow-listed provider ID; they cannot enter arbitrary base URLs or secrets. Provider fallback is off by default.
 
-Current implementation: the operator configures one OpenAI-compatible endpoint through `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` (see `.env.example`). Company admins never supply URLs or secrets; they only describe each category so the model can choose among company-configured categories. Without credentials the API falls back to local heuristics and flags the extraction result as non-LLM, so the employee always reviews the prefilled fields.
+Current implementation: the operator configures one provider through `LLM_MODEL`, `LLM_API_KEY`, and an optional `LLM_API_BASE` (see `.env.example`). Provider routing uses LiteLLM, so the same code path serves Groq, OpenAI, Anthropic, Ollama, and other supported providers through their model prefixes (`groq/...`, `anthropic/...`, `ollama/...`); unsupported parameters are dropped per provider. Company admins never supply URLs or secrets; they only describe each category so the model can choose among company-configured categories. Without a configured model the API falls back to local heuristics and flags the extraction result as non-LLM, so the employee always reviews the prefilled fields.
 
 ## 7. Decimal money at rest and at the boundary
 

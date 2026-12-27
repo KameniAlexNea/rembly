@@ -20,9 +20,9 @@ class Settings(BaseSettings):
     web_origin: str = Field(default="http://localhost:3000", alias="WEB_ORIGIN")
     session_ttl_hours: int = Field(default=12, alias="SESSION_TTL_HOURS", ge=1, le=168)
     job_poll_seconds: float = Field(default=2.0, alias="JOB_POLL_SECONDS", gt=0)
-    llm_base_url: str | None = Field(default=None, alias="LLM_BASE_URL")
+    llm_model: str = Field(default="", alias="LLM_MODEL")
     llm_api_key: str | None = Field(default=None, alias="LLM_API_KEY")
-    llm_model: str = Field(default="gpt-4o-mini", alias="LLM_MODEL")
+    llm_api_base: str | None = Field(default=None, alias="LLM_API_BASE")
     llm_timeout_seconds: float = Field(default=30.0, alias="LLM_TIMEOUT_SECONDS", gt=0)
 
 
