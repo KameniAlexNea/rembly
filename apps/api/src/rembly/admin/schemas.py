@@ -1,8 +1,9 @@
 from beanie import PydanticObjectId
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.networks import EmailStr
 
 from rembly.models.user import Role
+from rembly.money import parse_amount
 
 
 class StrictInput(BaseModel):
@@ -15,10 +16,62 @@ class CreateUserInput(StrictInput):
     active: bool = True
 
 
+class UpdateRolesInput(StrictInput):
+    roles: list[Role] = Field(min_length=1)
+
+    @field_validator("roles")
+    @classmethod
+    def validate_roles(cls, value: list[Role]) -> list[Role]:
+        allowed = {Role.EMPLOYEE, Role.REVIEWER}
+        if any(role not in allowed for role in value):
+            raise ValueError("Only employee and reviewer roles can be assigned")
+        return list(dict.fromkeys(value))
+
+
+class UserPolicyInput(StrictInput):
+    spending_limit: str | None = Field(default=None, alias="spendingLimit")
+    spending_period_days: int | None = Field(
+        default=None,
+        alias="spendingPeriodDays",
+        ge=1,
+        le=366,
+    )
+    allowed_category_ids: list[PydanticObjectId] | None = Field(
+        default=None,
+        alias="allowedCategoryIds",
+    )
+    allow_foreign_currency: bool | None = Field(default=None, alias="allowForeignCurrency")
+    allow_international_expenses: bool | None = Field(
+        default=None,
+        alias="allowInternationalExpenses",
+    )
+
+    @field_validator("spending_limit")
+    @classmethod
+    def validate_limit(cls, value: str | None) -> str | None:
+        if value is not None:
+            parse_amount(value)
+        return value
+
+
 class CreateTeamInput(StrictInput):
     name: str = Field(min_length=1, max_length=120)
     member_ids: list[PydanticObjectId] = Field(default_factory=list, alias="memberIds")
     manager_ids: list[PydanticObjectId] = Field(default_factory=list, alias="managerIds")
+
+
+class PolicyInput(StrictInput):
+    default_currency: str = Field(alias="defaultCurrency", pattern=r"^[A-Z]{3}$")
+    country: str = Field(pattern=r"^[A-Z]{2}$")
+    allow_foreign_currency: bool = Field(alias="allowForeignCurrency")
+    allow_international_expenses: bool = Field(alias="allowInternationalExpenses")
+
+
+class PolicyView(BaseModel):
+    default_currency: str = Field(serialization_alias="defaultCurrency")
+    country: str
+    allow_foreign_currency: bool = Field(serialization_alias="allowForeignCurrency")
+    allow_international_expenses: bool = Field(serialization_alias="allowInternationalExpenses")
 
 
 class OrganizationView(BaseModel):
@@ -27,6 +80,7 @@ class OrganizationView(BaseModel):
     domain: str
     name: str
     locale: str
+    default_currency: str = Field(serialization_alias="defaultCurrency")
     active: bool
 
 

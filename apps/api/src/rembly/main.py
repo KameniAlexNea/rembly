@@ -11,6 +11,8 @@ from rembly.admin.router import router as admin_router
 from rembly.auth.router import router as auth_router
 from rembly.config import get_settings
 from rembly.database import database_lifespan
+from rembly.expenses.budgets import router as budgets_router
+from rembly.expenses.router import router as expenses_router
 
 
 class SensitiveCacheControlMiddleware(BaseHTTPMiddleware):
@@ -20,7 +22,16 @@ class SensitiveCacheControlMiddleware(BaseHTTPMiddleware):
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         response = await call_next(request)
-        if request.url.path.startswith("/auth") or request.url.path.startswith("/admin"):
+        sensitive_prefixes = (
+            "/auth",
+            "/admin",
+            "/budgets",
+            "/categories",
+            "/expenses",
+            "/mileage-rates",
+            "/reports",
+        )
+        if request.url.path.startswith(sensitive_prefixes):
             response.headers["Cache-Control"] = "no-store, private"
             response.headers["Pragma"] = "no-cache"
         return response
@@ -46,6 +57,8 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router)
     app.include_router(admin_router)
+    app.include_router(expenses_router)
+    app.include_router(budgets_router)
 
     @app.get("/livez", tags=["health"])
     async def livez() -> dict[str, str]:

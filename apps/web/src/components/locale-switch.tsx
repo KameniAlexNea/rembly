@@ -5,7 +5,16 @@ export function LocaleSwitch({
   path,
 }: {
   locale: "en" | "fr";
-  path: "" | "sign-in" | "register-organization" | "dashboard" | "settings";
+  path:
+    | ""
+    | "sign-in"
+    | "register-organization"
+    | "dashboard"
+    | "expenses"
+    | "reports"
+    | "budgets"
+    | "reimbursements"
+    | "settings";
 }) {
   const nextLocale = locale === "en" ? "fr" : "en";
   return (

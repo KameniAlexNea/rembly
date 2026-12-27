@@ -22,7 +22,7 @@ async def test_register_creates_workspace_and_signs_in(auth_client: httpx.AsyncC
 
     assert response.status_code == 201
     assert response.json()["user"]["email"] == "owner@newco.example.com"
-    assert response.json()["user"]["roles"] == ["admin", "employee"]
+    assert response.json()["user"]["roles"] == ["admin"]
     assert auth_client.cookies.get("rembly_session")
     csrf_cookie = auth_client.cookies.get("rembly_csrf")
     assert csrf_cookie

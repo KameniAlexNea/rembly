@@ -14,14 +14,17 @@ export type ShellMessages = {
   dashboard: string;
   sidebarDashboard: string;
   sidebarExpenses: string;
-  sidebarTeams: string;
+  sidebarReports: string;
+  sidebarBudgets: string;
   sidebarReimbursements: string;
-  sidebarWorkspace: string;
   sidebarSettings: string;
   breadcrumbRoot: string;
   statusSelfHosted: string;
   signOut: string;
   teamSelectorLabel: string;
+  roleAdmin: string;
+  roleEmployee: string;
+  roleReviewer: string;
 };
 
 export type ShellTeam = {
@@ -30,8 +33,25 @@ export type ShellTeam = {
   selected: boolean;
 };
 
-function formatRole(role: string) {
-  return role.charAt(0).toUpperCase() + role.slice(1);
+export type NavKey =
+  | "dashboard"
+  | "expenses"
+  | "reports"
+  | "budgets"
+  | "reimbursements"
+  | "settings";
+
+function roleLabel(role: string, messages: ShellMessages) {
+  switch (role) {
+    case "admin":
+      return messages.roleAdmin;
+    case "employee":
+      return messages.roleEmployee;
+    case "reviewer":
+      return messages.roleReviewer;
+    default:
+      return role.charAt(0).toUpperCase() + role.slice(1);
+  }
 }
 
 function initials(email: string) {
@@ -56,7 +76,7 @@ export function AppShell({
   locale: "en" | "fr";
   messages: ShellMessages;
   user: ShellUser | null;
-  activeNav: "dashboard" | "settings";
+  activeNav: NavKey;
   breadcrumb: string;
   signingOut: boolean;
   onSignOut: () => void;
@@ -65,21 +85,53 @@ export function AppShell({
   onSelectTeam?: (teamId: string) => void;
   children: ReactNode;
 }) {
+  const roles = user?.roles ?? [];
+  const isAdmin = roles.includes("admin");
+  const isReviewer = isAdmin || roles.includes("reviewer");
+  const isEmployee = roles.includes("employee");
   const navItems: Array<{ label: string; href?: string; active: boolean }> = [
     {
       label: messages.sidebarDashboard,
       href: `/${locale}/dashboard`,
       active: activeNav === "dashboard",
     },
-    { label: messages.sidebarExpenses, active: false },
-    { label: messages.sidebarTeams, active: false },
-    { label: messages.sidebarReimbursements, active: false },
-    { label: messages.sidebarWorkspace, active: false },
-    {
-      label: messages.sidebarSettings,
-      href: `/${locale}/settings`,
-      active: activeNav === "settings",
-    },
+    ...(isEmployee
+      ? [
+          {
+            label: messages.sidebarExpenses,
+            href: `/${locale}/expenses`,
+            active: activeNav === "expenses",
+          },
+          {
+            label: messages.sidebarReports,
+            href: `/${locale}/reports`,
+            active: activeNav === "reports",
+          },
+        ]
+      : []),
+    ...(isReviewer || isEmployee
+      ? [
+          {
+            label: messages.sidebarBudgets,
+            href: `/${locale}/budgets`,
+            active: activeNav === "budgets",
+          },
+          {
+            label: messages.sidebarReimbursements,
+            href: `/${locale}/reimbursements`,
+            active: activeNav === "reimbursements",
+          },
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          {
+            label: messages.sidebarSettings,
+            href: `/${locale}/settings`,
+            active: activeNav === "settings",
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -138,7 +190,7 @@ export function AppShell({
                       className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase"
                       key={role}
                     >
-                      {formatRole(role)}
+                      {roleLabel(role, messages)}
                     </span>
                   ))}
                 </div>

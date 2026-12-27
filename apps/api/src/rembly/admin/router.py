@@ -6,15 +6,21 @@ from rembly.admin.schemas import (
     CreateTeamInput,
     CreateUserInput,
     OrganizationView,
+    PolicyInput,
+    PolicyView,
     TeamView,
+    UpdateRolesInput,
+    UserPolicyInput,
 )
 from rembly.auth.dependencies import Admin, Authenticated, require_csrf
 from rembly.auth.router import unusable_password_hash, user_view
 from rembly.auth.schemas import UserView
 from rembly.models.base import utc_now
-from rembly.models.organization import email_domain
+from rembly.models.category import Category
+from rembly.models.organization import Organization, email_domain
 from rembly.models.team import Team
-from rembly.models.user import User
+from rembly.models.user import Role, User
+from rembly.money import format_amount, parse_amount
 
 router = APIRouter(tags=["company"])
 
@@ -30,8 +36,47 @@ async def get_organization(context: Authenticated) -> OrganizationView:
         domain=organization.domain,
         name=organization.name,
         locale=organization.locale,
+        default_currency=organization.default_currency,
         active=organization.active,
     )
+
+
+def policy_view(organization: Organization) -> PolicyView:
+    return PolicyView(
+        default_currency=organization.default_currency,
+        country=organization.country,
+        allow_foreign_currency=organization.allow_foreign_currency,
+        allow_international_expenses=organization.allow_international_expenses,
+    )
+
+
+@router.get("/admin/settings", response_model=PolicyView, response_model_by_alias=True)
+async def get_policy(context: Admin) -> PolicyView:
+    return policy_view(context.organization)
+
+
+@router.patch(
+    "/admin/settings",
+    response_model=PolicyView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_policy(payload: PolicyInput, context: Admin) -> PolicyView:
+    if context.organization.id is None:
+        raise RuntimeError("persisted organization is required")
+    await context.organization.set(
+        {
+            "defaultCurrency": payload.default_currency,
+            "country": payload.country,
+            "allowForeignCurrency": payload.allow_foreign_currency,
+            "allowInternationalExpenses": payload.allow_international_expenses,
+            "updatedAt": utc_now(),
+        }
+    )
+    refreshed = await Organization.find_one({"_id": context.organization.id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+    return policy_view(refreshed)
 
 
 @router.get("/admin/users", response_model=list[UserView], response_model_by_alias=True)
@@ -83,6 +128,108 @@ async def approve_user(user_id: PydanticObjectId, context: Admin) -> UserView:
     await user.set({"active": True, "updatedAt": utc_now()})
     user.active = True
     return user_view(user)
+
+
+@router.patch(
+    "/admin/users/{user_id}/roles",
+    response_model=UserView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_user_roles(
+    user_id: PydanticObjectId,
+    payload: UpdateRolesInput,
+    context: Admin,
+) -> UserView:
+    user = await User.find_one({"_id": user_id, "orgId": context.organization.id})
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if Role.ADMIN in user.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator roles cannot be changed",
+        )
+    await user.set(
+        {
+            "roles": [role.value for role in payload.roles],
+            "updatedAt": utc_now(),
+        }
+    )
+    refreshed = await User.find_one({"_id": user_id, "orgId": context.organization.id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user_view(refreshed)
+
+
+@router.patch(
+    "/admin/users/{user_id}/policy",
+    response_model=UserView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def update_user_policy(
+    user_id: PydanticObjectId,
+    payload: UserPolicyInput,
+    context: Admin,
+) -> UserView:
+    org_id = context.organization.id
+    if org_id is None:
+        raise RuntimeError("persisted organization is required")
+    user = await User.find_one({"_id": user_id, "orgId": org_id})
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if Role.ADMIN in user.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator policies cannot be changed",
+        )
+    fields = payload.model_fields_set
+    updates: dict[str, object] = {"updatedAt": utc_now()}
+    if "spending_limit" in fields:
+        updates["spendingLimit"] = (
+            parse_amount(payload.spending_limit) if payload.spending_limit is not None else None
+        )
+    if "spending_period_days" in fields:
+        updates["spendingPeriodDays"] = payload.spending_period_days
+    effective_limit = (
+        payload.spending_limit
+        if "spending_limit" in fields
+        else (format_amount(user.spending_limit) if user.spending_limit is not None else None)
+    )
+    effective_days = (
+        payload.spending_period_days
+        if "spending_period_days" in fields
+        else user.spending_period_days
+    )
+    if (effective_limit is None) != (effective_days is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Set both spendingLimit and spendingPeriodDays",
+        )
+    if "allowed_category_ids" in fields:
+        allowed = payload.allowed_category_ids
+        if allowed:
+            unique_ids = list(dict.fromkeys(allowed))
+            found = await Category.find(
+                {"orgId": org_id, "_id": {"$in": unique_ids}},
+            ).to_list()
+            if len(found) != len(unique_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid categories",
+                )
+            updates["allowedCategoryIds"] = unique_ids
+        else:
+            updates["allowedCategoryIds"] = None
+    if "allow_foreign_currency" in fields:
+        updates["allowForeignCurrency"] = payload.allow_foreign_currency
+    if "allow_international_expenses" in fields:
+        updates["allowInternationalExpenses"] = payload.allow_international_expenses
+    await user.set(updates)
+    refreshed = await User.find_one({"_id": user_id, "orgId": org_id})
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user_view(refreshed)
 
 
 @router.get("/admin/teams", response_model=list[TeamView], response_model_by_alias=True)

@@ -231,3 +231,5 @@ apps/web/out/
 apps/web/node_modules/
 playwright-report/
 test-results/
+
+images/*.jpeg

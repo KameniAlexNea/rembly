@@ -24,6 +24,8 @@ The initial authentication provider will use a modern password hash and server-s
 
 Instance operators declare providers in a file with environment-variable references. Company admins choose an allow-listed provider ID; they cannot enter arbitrary base URLs or secrets. Provider fallback is off by default.
 
+Current implementation: the operator configures one provider through `LLM_MODEL`, `LLM_API_KEY`, and an optional `LLM_API_BASE` (see `.env.example`). Provider routing uses LiteLLM, so the same code path serves Groq, OpenAI, Anthropic, Ollama, and other supported providers through their model prefixes (`groq/...`, `anthropic/...`, `ollama/...`); unsupported parameters are dropped per provider. Company admins never supply URLs or secrets; they only describe each category so the model can choose among company-configured categories. Without a configured model the API falls back to local heuristics and flags the extraction result as non-LLM, so the employee always reviews the prefilled fields.
+
 ## 7. Decimal money at rest and at the boundary
 
 MongoDB uses `Decimal128`; FastAPI emits decimal strings. Floats are prohibited for monetary values.
@@ -43,3 +45,29 @@ Company administrators and employees sign in with their company email address an
 ## 11. Opaque HMAC-signed session cookies
 
 Session cookies contain an organization ID, a random token, and an HMAC signature. MongoDB stores only a SHA-256 digest of the random token. The signature prevents using an untrusted cookie-provided organization ID, while a constant-time CSRF double-submit cookie protects mutations.
+
+## 12. Reviewers are separate from administrators
+
+Administrators focus on workspace administration and reimbursement and no longer submit expenses themselves: company registration and CLI seeding create admin accounts without the employee role, and the admin navigation hides the employee pages. Any administrator can grant the `reviewer` role to a member; reviewers see the review queue and can approve or reject submitted reports, while reimbursement, categories, members, teams, and settings remain admin-only.
+
+## 13. Server-enforced expense policy with LLM guidance
+
+Administrators configure a company expense policy (default currency, company country, whether foreign-currency expenses and expenses outside the company country are allowed). The API enforces it when creating or updating expenses and passes it to the receipt extraction prompt so the model prefers the default currency and knows the company country. Receipt extraction returns an ISO country and currency; shared parsers (`rembly.parsing`) normalize dates, amounts, currency codes/symbols and country codes coming from the model or from filenames: dates go through `dateparser` (with fuzzy search for file names) and amounts/currency through `price-parser`, then are validated by the money layer.
+
+## 14. Expensya-inspired spending controls
+
+Mirroring the concepts from the Expensya admin tour (which is a corporate-card flow), Rembly maps the applicable parts to expenses without payment cards:
+
+- Mileage rates (`mileage_rates`) per company locale are managed by admins; mileage expenses store the vehicle rate snapshot, the distance, and a server-computed amount.
+- Budgets (`budgets`) are upfront requests approved or rejected by reviewers/admins; expenses may reference an approved budget and the API enforces the remaining amount.
+- Spending policies are layered: company policy (default currency, country, foreign-currency and abroad allowances) → per-member overrides (limit over a rolling window, allowed categories, allow/block/inherit) → per-category limits (per-expense maximum and rolling-period cap). All checks run server-side on expense creation and updates.
+- The role matrix (Admin / Reviewer / Employee) is shown in settings; reimburse, categories, policy, mileage rates, members and roles remain admin-only.
+- Not applicable and intentionally skipped: payment cards, bank accounts, transactions, SMS confirmation and physical card ordering.
+
+## 15. Report life cycle: description, history, validator, exports
+
+Mirroring the Expensya report tour, an expense report carries a description and an append-only `events` history (`created`, `submitted`, `approved`, `rejected`, `reimbursed`) with timestamps, actor and decision note. Reports created before the history existed fall back to a synthesized timeline built from `createdAt`/`submittedAt`/`decidedAt`, so no migration is needed.
+
+Submitting a report assigns a validator: a reviewer who shares a team with the owner is preferred, otherwise any active reviewer of the company; admins can always decide, other reviewers get a 403 when the report is assigned to someone else.
+
+Both report lists support search, status filters and CSV export served by the API (`/reports/export`, `/admin/reports/export?status=`), so finance teams can pull the queue with the same filters they see on screen.

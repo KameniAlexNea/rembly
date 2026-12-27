@@ -25,7 +25,7 @@ async def create_company(
         orgId=organization.id,
         email=email,
         passwordHash=await hash_password("correct-password-123"),
-        roles=roles or [Role.ADMIN, Role.EMPLOYEE],
+        roles=roles or [Role.ADMIN],
     )
     await user.insert()
     return organization, user

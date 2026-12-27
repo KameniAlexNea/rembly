@@ -23,11 +23,13 @@ from rembly.auth.sessions import (
     hash_session_token,
     parse_session_cookie,
 )
+from rembly.expenses.defaults import seed_default_categories, seed_default_mileage_rates
 from rembly.models.base import utc_now
 from rembly.models.organization import Organization, email_domain, new_organization
 from rembly.models.session import AuthSession, LoginAttempt
 from rembly.models.team import Team
 from rembly.models.user import Role, User
+from rembly.money import format_amount
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -42,12 +44,22 @@ async def unusable_password_hash() -> str:
 def user_view(user: User) -> UserView:
     if user.id is None:
         raise RuntimeError("persisted user is required")
+    allowed_categories = user.allowed_category_ids
     return UserView(
         id=str(user.id),
         org_id=str(user.org_id),
         email=user.email,
         roles=user.roles,
         team_ids=[str(team_id) for team_id in user.team_ids],
+        spending_limit=format_amount(user.spending_limit)
+        if user.spending_limit is not None
+        else None,
+        spending_period_days=user.spending_period_days,
+        allowed_category_ids=[str(category_id) for category_id in allowed_categories]
+        if allowed_categories is not None
+        else None,
+        allow_foreign_currency=user.allow_foreign_currency,
+        allow_international_expenses=user.allow_international_expenses,
         active=user.active,
     )
 
@@ -236,7 +248,7 @@ async def register(payload: RegisterInput, request: Request, response: Response)
             orgId=organization.id,
             email=str(payload.email).casefold(),
             passwordHash=await hash_password(payload.password.get_secret_value()),
-            roles=[Role.ADMIN, Role.EMPLOYEE],
+            roles=[Role.ADMIN],
         )
         await user.insert()
         if user.id is None:
@@ -252,6 +264,8 @@ async def register(payload: RegisterInput, request: Request, response: Response)
             raise RuntimeError("persisted team is required")
         await user.set({"teamIds": [team.id]})
         user.team_ids = [team.id]
+        await seed_default_categories(organization.id, organization.locale)
+        await seed_default_mileage_rates(organization.id, organization.locale)
     except Exception:
         await organization.delete()
         raise
@@ -264,9 +278,7 @@ async def register(payload: RegisterInput, request: Request, response: Response)
 @router.get("/teams", response_model=list[TeamOption])
 async def list_company_teams(context: Authenticated) -> list[TeamOption]:
     teams = (
-        await Team.find({"orgId": context.organization.id, "active": True})
-        .sort("+name")
-        .to_list()
+        await Team.find({"orgId": context.organization.id, "active": True}).sort("+name").to_list()
     )
     selected_ids = set(context.user.team_ids)
     return [

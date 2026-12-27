@@ -61,6 +61,10 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-development-only-change-me-32-characters}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_BASE: ${LLM_API_BASE:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
     ports:
       - "${API_PORT:-8000}:8000"
     healthcheck:
@@ -84,6 +88,10 @@ services:
       MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/rembly?replicaSet=rs0}
       JOB_POLL_SECONDS: ${JOB_POLL_SECONDS:-2}
       SESSION_SECRET: ${SESSION_SECRET:-development-only-change-me-32-characters}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_BASE: ${LLM_API_BASE:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-30}
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/rembly-worker-ready"]
       interval: 10s
