@@ -7,24 +7,18 @@ type SignInMessages = {
   signIn: string;
   email: string;
   password: string;
-  passwordOptionalHint: string;
   enterEmail: string;
   entering: string;
   loginFailed: string;
   rateLimited: string;
   noCompany: string;
   pendingApproval: string;
-  signInModeEmployee: string;
-  signInModeAdmin: string;
   signInEmployeeHint: string;
-  signInAdminHint: string;
   signInEmailLabel: string;
   signInEmailPlaceholder: string;
   signInHelper: string;
   passwordFirstSignInHint: string;
 };
-
-type SignInMode = "employee" | "admin";
 
 function FieldIcon({ children }: { children: React.ReactNode }) {
   return (
@@ -41,15 +35,9 @@ export function SignInForm({
   locale: "en" | "fr";
   messages: SignInMessages;
 }) {
-  const [mode, setMode] = useState<SignInMode>("employee");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const router = useRouter();
-
-  function chooseMode(next: SignInMode) {
-    setMode(next);
-    setError(null);
-  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -97,58 +85,12 @@ export function SignInForm({
 
   return (
     <form className="mt-7 space-y-4" onSubmit={submit}>
-      <div>
-        <div
-          aria-label={messages.signIn}
-          className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
-          role="tablist"
-        >
-          <button
-            aria-selected={mode === "employee"}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${
-              mode === "employee"
-                ? "bg-[var(--dark)] text-white shadow-sm"
-                : "text-slate-500 hover:text-slate-700"
-            }`}
-            onClick={() => chooseMode("employee")}
-            role="tab"
-            type="button"
-          >
-            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 21a8 8 0 0 1 16 0" strokeLinecap="round" />
-            </svg>
-            {messages.signInModeEmployee}
-          </button>
-          <button
-            aria-selected={mode === "admin"}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold transition ${
-              mode === "admin"
-                ? "bg-[var(--dark)] text-white shadow-sm"
-                : "text-slate-500 hover:text-slate-700"
-            }`}
-            onClick={() => chooseMode("admin")}
-            role="tab"
-            type="button"
-          >
-            <svg aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24">
-              <rect height="10" rx="2" width="16" x="4" y="10" />
-              <path d="M8 10V7a4 4 0 0 1 8 0v3" strokeLinecap="round" />
-            </svg>
-            {messages.signInModeAdmin}
-          </button>
-        </div>
-        <p
-          className={`mt-2.5 flex items-start gap-2 rounded-lg border px-3 py-2 text-[11px] leading-4 ${
-            mode === "employee"
-              ? "border-[#bfe3cd] bg-[#eef8f2] text-slate-600"
-              : "border-slate-200 bg-slate-50 text-slate-600"
-          }`}
-        >
-          <span aria-hidden="true" className="text-xs">💡</span>
-          <span>{mode === "employee" ? messages.signInEmployeeHint : messages.signInAdminHint}</span>
-        </p>
-      </div>
+      <p className="flex items-start gap-2 rounded-lg border border-[#bfe3cd] bg-[#eef8f2] px-3 py-2 text-[11px] leading-4 text-slate-600">
+        <span aria-hidden="true" className="text-xs">
+          💡
+        </span>
+        <span>{messages.signInEmployeeHint}</span>
+      </p>
 
       <div>
         <label className="mb-1.5 block text-xs font-semibold text-slate-700" htmlFor="email">
@@ -189,14 +131,14 @@ export function SignInForm({
             id="password"
             name="password"
             type="password"
-            autoComplete={mode === "admin" ? "current-password" : "new-password"}
+            autoComplete="current-password"
             maxLength={1024}
             minLength={12}
             required
           />
         </div>
         <p className="mt-1.5 text-[11px] text-slate-500">
-          {mode === "admin" ? messages.passwordOptionalHint : messages.passwordFirstSignInHint}
+          {messages.passwordFirstSignInHint}
         </p>
       </div>
 

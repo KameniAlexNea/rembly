@@ -79,13 +79,8 @@ const messages = {
     signInPromoHeading: "Your expense reports, without the headaches.",
     signInPromoDescription:
       "Team members choose their password on first sign-in. Administrators manage access and validate new arrivals.",
-    signInEmployeeLabel: "Company employees",
     signInEmployeeHint:
       "First time? Enter your company email and choose a password. An administrator will validate your access.",
-    signInAdminLabel: "Company administrators",
-    signInAdminHint: "Enter your company email and your administrator password.",
-    signInModeEmployee: "Employee",
-    signInModeAdmin: "Administrator",
     signInNewCompany: "New company?",
     signInRegisterCta: "Create a workspace",
     signInVisualEmployee: "Employee access",
@@ -145,7 +140,6 @@ const messages = {
     email: "Email address",
     password: "Password",
     passwordHint: "At least 12 characters.",
-    passwordOptionalHint: "Password set when registering the company.",
     loginFailed: "Could not sign in. Company administrators need their password.",
     rateLimited: "Too many sign-in attempts. Wait before trying again.",
     createAccount: "Create company workspace",
@@ -536,13 +530,8 @@ const messages = {
     signInPromoHeading: "Vos notes de frais, sans la paperasse.",
     signInPromoDescription:
       "Les collaborateurs choisissent leur mot de passe à la première connexion. Les administrateurs gèrent les accès et valident les arrivées.",
-    signInEmployeeLabel: "Collaborateurs de l’entreprise",
     signInEmployeeHint:
       "Première connexion ? Entrez l’e-mail de votre entreprise et choisissez un mot de passe. Un administrateur validera votre accès.",
-    signInAdminLabel: "Administrateurs de l’entreprise",
-    signInAdminHint: "Entrez votre e-mail d’entreprise et votre mot de passe administrateur.",
-    signInModeEmployee: "Collaborateur",
-    signInModeAdmin: "Administrateur",
     signInNewCompany: "Nouvelle entreprise ?",
     signInRegisterCta: "Créer un espace",
     signInVisualEmployee: "Accès collaborateur",
@@ -602,7 +591,6 @@ const messages = {
     email: "Adresse e-mail",
     password: "Mot de passe",
     passwordHint: "Au moins 12 caractères.",
-    passwordOptionalHint: "Mot de passe défini lors de l’enregistrement de l’entreprise.",
     loginFailed:
       "Impossible de se connecter. Les administrateurs de l’entreprise doivent saisir leur mot de passe.",
     rateLimited: "Trop de tentatives. Patientez avant de recommencer.",
