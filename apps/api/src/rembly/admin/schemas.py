@@ -61,10 +61,20 @@ class CreateTeamInput(StrictInput):
 
 
 class PolicyInput(StrictInput):
-    default_currency: str = Field(alias="defaultCurrency", pattern=r"^[A-Z]{3}$")
-    country: str = Field(pattern=r"^[A-Z]{2}$")
-    allow_foreign_currency: bool = Field(alias="allowForeignCurrency")
-    allow_international_expenses: bool = Field(alias="allowInternationalExpenses")
+    default_currency: str | None = Field(
+        default=None,
+        alias="defaultCurrency",
+        pattern=r"^[A-Z]{3}$",
+    )
+    country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
+    allow_foreign_currency: bool | None = Field(default=None, alias="allowForeignCurrency")
+    allow_international_expenses: bool | None = Field(
+        default=None,
+        alias="allowInternationalExpenses",
+    )
+    llm_model: str | None = Field(default=None, alias="llmModel", max_length=120)
+    llm_api_key: str | None = Field(default=None, alias="llmApiKey", max_length=400)
+    llm_api_base: str | None = Field(default=None, alias="llmApiBase", max_length=400)
 
 
 class PolicyView(BaseModel):
@@ -72,6 +82,16 @@ class PolicyView(BaseModel):
     country: str
     allow_foreign_currency: bool = Field(serialization_alias="allowForeignCurrency")
     allow_international_expenses: bool = Field(serialization_alias="allowInternationalExpenses")
+    llm_model: str = Field(serialization_alias="llmModel", default="")
+    llm_api_key_set: bool = Field(serialization_alias="llmApiKeySet", default=False)
+    llm_api_key_hint: str | None = Field(serialization_alias="llmApiKeyHint", default=None)
+    llm_api_base: str | None = Field(serialization_alias="llmApiBase", default=None)
+
+
+class LlmTestView(BaseModel):
+    ok: bool
+    model: str
+    detail: str
 
 
 class OrganizationView(BaseModel):

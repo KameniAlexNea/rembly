@@ -1,5 +1,6 @@
 import base64
 import datetime
+import io
 import json
 import re
 import unicodedata
@@ -9,8 +10,10 @@ from typing import Any
 
 import litellm
 from litellm import acompletion
+from pypdf import PdfReader
 
 from rembly.config import Settings
+from rembly.models.organization import Organization
 from rembly.parsing import (
     find_date,
     parse_amount,
@@ -50,6 +53,31 @@ class CategorySpec:
             "requiresReceipt": self.requires_receipt,
             "maxAmount": self.max_amount,
         }
+
+
+@dataclass(frozen=True)
+class LlmSettings:
+    model: str = ""
+    api_key: str | None = None
+    api_base: str | None = None
+    timeout_seconds: float = 30.0
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.model.strip())
+
+
+def llm_settings(organization: Organization | None, settings: Settings) -> LlmSettings:
+    """Company LLM configuration wins over the deployment-wide LLM_* variables."""
+    org_model = (organization.llm_model if organization is not None else "") or ""
+    org_key = (organization.llm_api_key if organization is not None else None) or None
+    org_base = (organization.llm_api_base if organization is not None else None) or None
+    return LlmSettings(
+        model=org_model.strip() or settings.llm_model.strip(),
+        api_key=org_key or settings.llm_api_key or None,
+        api_base=org_base or settings.llm_api_base or None,
+        timeout_seconds=settings.llm_timeout_seconds,
+    )
 
 
 @dataclass(frozen=True)
@@ -244,8 +272,26 @@ def _build_user_content(
     lines.append("")
     lines.append(f"Receipt filename: {filename}")
     lines.append(f"Receipt content type: {content_type}")
-    lines.append("The receipt document is attached to this message. Read it directly.")
+    lines.append(
+        "The receipt document is attached to this message. Read it directly; when plain "
+        "text extracted from the document is also provided, use it as the document content.",
+    )
     return [{"type": "text", "text": "\n".join(lines)}]
+
+
+def pdf_text(data: bytes, *, max_characters: int = 8000) -> str:
+    """Extract the text of a PDF so text-only models can still read the receipt."""
+    try:
+        reader = PdfReader(io.BytesIO(data))
+    except Exception:
+        return ""
+    parts: list[str] = []
+    for page in reader.pages[:5]:
+        try:
+            parts.append(page.extract_text() or "")
+        except Exception:
+            continue
+    return "\n".join(part.strip() for part in parts if part.strip())[:max_characters]
 
 
 def _attachment_part(content_type: str, data: bytes) -> dict[str, Any]:
@@ -262,7 +308,7 @@ def _attachment_part(content_type: str, data: bytes) -> dict[str, Any]:
 
 
 async def _call_llm(
-    settings: Settings,
+    llm: LlmSettings,
     *,
     filename: str,
     content_type: str,
@@ -276,18 +322,22 @@ async def _call_llm(
         categories=categories,
         policy=policy,
     )
+    if content_type == "application/pdf":
+        text = pdf_text(data)
+        if text:
+            content.append({"type": "text", "text": f"Receipt document text:\n{text}"})
     content.append(_attachment_part(content_type, data))
     response = await acompletion(
-        model=settings.llm_model,
+        model=llm.model,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": content},
         ],
         temperature=0,
         response_format={"type": "json_object"},
-        api_key=settings.llm_api_key or None,
-        api_base=settings.llm_api_base or None,
-        timeout=settings.llm_timeout_seconds,
+        api_key=llm.api_key,
+        api_base=llm.api_base,
+        timeout=llm.timeout_seconds,
     )
     content_value = response.choices[0].message.content
     if not isinstance(content_value, str):
@@ -303,16 +353,18 @@ async def extract_expense(
     data: bytes,
     categories: list[CategorySpec],
     policy: ExtractionPolicy | None = None,
+    llm: LlmSettings | None = None,
 ) -> Extraction:
     active_policy = policy or ExtractionPolicy()
+    active_llm = llm or llm_settings(None, settings)
     today = datetime.datetime.now(datetime.UTC).date()
 
     warnings: list[str] = []
     parsed: dict[str, Any] | None = None
-    if settings.llm_model.strip():
+    if active_llm.configured:
         try:
             parsed = await _call_llm(
-                settings,
+                active_llm,
                 filename=filename,
                 content_type=content_type,
                 data=data,
@@ -370,3 +422,21 @@ async def extract_expense(
         country=country_value,
         warnings=warnings,
     )
+
+
+async def check_llm(llm: LlmSettings) -> tuple[bool, str]:
+    """Run a tiny completion to verify the configured model and credentials."""
+    if not llm.configured:
+        return False, "llm_not_configured"
+    try:
+        response = await acompletion(
+            model=llm.model,
+            messages=[{"role": "user", "content": "Reply with OK."}],
+            api_key=llm.api_key,
+            api_base=llm.api_base,
+            timeout=min(llm.timeout_seconds, 20.0),
+        )
+    except Exception as error:  # noqa: BLE001 - report provider errors to the admin
+        return False, str(error)[:300]
+    content = response.choices[0].message.content
+    return True, str(content)[:120] if content else "OK"

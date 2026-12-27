@@ -120,6 +120,9 @@ class Organization(TenantDocument):
     default_currency: str = Field(default="EUR", alias="defaultCurrency", pattern=r"^[A-Z]{3}$")
     allow_foreign_currency: bool = Field(default=True, alias="allowForeignCurrency")
     allow_international_expenses: bool = Field(default=True, alias="allowInternationalExpenses")
+    llm_model: str = Field(default="", alias="llmModel", max_length=120)
+    llm_api_key: str | None = Field(default=None, alias="llmApiKey", max_length=400)
+    llm_api_base: str | None = Field(default=None, alias="llmApiBase", max_length=400)
     active: bool = True
 
     @field_validator("siren", mode="before")

@@ -12,8 +12,14 @@ from fastapi.responses import Response
 from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.dependencies import Admin, Authenticated, Reviewer, require_csrf
+from rembly.config import Settings
 from rembly.database import get_mongo
-from rembly.expenses.extraction import CategorySpec, ExtractionPolicy, extract_expense
+from rembly.expenses.extraction import (
+    CategorySpec,
+    ExtractionPolicy,
+    extract_expense,
+    llm_settings,
+)
 from rembly.expenses.schemas import (
     CategoryInput,
     CategoryUpdateInput,
@@ -716,8 +722,10 @@ async def extract_receipt(
     categories = await Category.find({"orgId": org_id, "active": True}).to_list()
     database = get_mongo(request).get_default_database()
     data = await load_receipt(database, receipt.gridfs_id)
+    settings: Settings = request.app.state.settings
     extraction = await extract_expense(
-        settings=request.app.state.settings,
+        settings=settings,
+        llm=llm_settings(context.organization, settings),
         filename=receipt.filename,
         content_type=receipt.content_type,
         data=data,

@@ -15,6 +15,7 @@ dependencies = [
   "price-parser==0.5.1",
   "pydantic-settings==2.16.4",
   "pymongo==4.20.3",
+  "pypdf==7.4.2",
   "python-multipart==0.0.37",
   "uvicorn[standard]==0.58.0",
 ]
