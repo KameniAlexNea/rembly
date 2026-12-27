@@ -71,3 +71,11 @@ Mirroring the Expensya report tour, an expense report carries a description and 
 Submitting a report assigns a validator: a reviewer who shares a team with the owner is preferred, otherwise any active reviewer of the company; admins can always decide, other reviewers get a 403 when the report is assigned to someone else.
 
 Both report lists support search, status filters and CSV export served by the API (`/reports/export`, `/admin/reports/export?status=`), so finance teams can pull the queue with the same filters they see on screen.
+
+## 16. Company-level LLM configuration and document preview
+
+Receipt extraction used to depend only on deployment-wide `LLM_*` variables, which forced every company on an instance to share one provider. Companies now store their own `llmModel`, `llmApiKey` and `llmApiBase`; the API key is write-only (returned as a `••••1234` hint) and admins can run a `POST /admin/settings/llm-test` connection check from the settings page. Resolution order is company configuration first, then the deployment variables, then heuristics.
+
+Because models such as `deepseek/deepseek-flash` accept images but not PDF files, PDF receipts are sent with their `pypdf`-extracted text appended to the prompt in addition to the document part: multimodal models keep the original document, text-only models still get the content.
+
+The overlay preview used to embed PDFs in an iframe, which is blank in browsers without a PDF plugin. PDFs are now rendered with `pdfjs-dist` into canvases inside the modal (first five pages), so the employee always sees the uploaded document next to the extracted fields.
