@@ -172,10 +172,11 @@ conda-meta/
 # mkdocs/Zensical documentation
 /site
 
-# mypy
+# type checkers
 .mypy_cache/
 .dmypy.json
 dmypy.json
+.pyrefly_cache/
 
 # Pyre type checker
 .pyre/

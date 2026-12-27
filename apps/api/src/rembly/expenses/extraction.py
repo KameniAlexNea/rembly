@@ -9,8 +9,8 @@ from pathlib import PurePosixPath
 from typing import Any
 
 import litellm
-from litellm import acompletion
-from pypdf import PdfReader
+import pypdfium2 as pdfium  # type: ignore[import-untyped]
+from litellm import acompletion, supports_pdf_input
 
 from rembly.config import Settings
 from rembly.models.organization import Organization
@@ -273,25 +273,39 @@ def _build_user_content(
     lines.append(f"Receipt filename: {filename}")
     lines.append(f"Receipt content type: {content_type}")
     lines.append(
-        "The receipt document is attached to this message. Read it directly; when plain "
-        "text extracted from the document is also provided, use it as the document content.",
+        "The receipt is attached to this message, either as a document or as page images. "
+        "Read it directly.",
     )
     return [{"type": "text", "text": "\n".join(lines)}]
 
 
-def pdf_text(data: bytes, *, max_characters: int = 8000) -> str:
-    """Extract the text of a PDF so text-only models can still read the receipt."""
+def pdf_page_images(
+    data: bytes,
+    *,
+    max_pages: int = 3,
+    max_width: int = 1400,
+) -> list[bytes]:
+    """Render PDF pages to PNG so models without PDF support still read the receipt."""
     try:
-        reader = PdfReader(io.BytesIO(data))
+        document = pdfium.PdfDocument(data)
     except Exception:
-        return ""
-    parts: list[str] = []
-    for page in reader.pages[:5]:
-        try:
-            parts.append(page.extract_text() or "")
-        except Exception:
-            continue
-    return "\n".join(part.strip() for part in parts if part.strip())[:max_characters]
+        return []
+    images: list[bytes] = []
+    try:
+        for index in range(min(len(document), max_pages)):
+            try:
+                page = document[index]
+                width = page.get_size()[0]
+                scale = min(max_width / width, 3.0) if width > 0 else 2.0
+                image = page.render(scale=scale).to_pil()
+                buffer = io.BytesIO()
+                image.save(buffer, format="PNG", optimize=True)
+                images.append(buffer.getvalue())
+            except Exception:
+                continue
+    finally:
+        document.close()
+    return images
 
 
 def _attachment_part(content_type: str, data: bytes) -> dict[str, Any]:
@@ -305,6 +319,16 @@ def _attachment_part(content_type: str, data: bytes) -> dict[str, Any]:
         "type": "image_url",
         "image_url": {"url": f"data:{content_type};base64,{encoded}"},
     }
+
+
+def message_content(response: Any) -> str | None:
+    """Return the first choice content; acompletion also types streaming responses."""
+    choices = getattr(response, "choices", None)
+    if not choices:
+        return None
+    message = getattr(choices[0], "message", None)
+    content = getattr(message, "content", None)
+    return content if isinstance(content, str) else None
 
 
 async def _call_llm(
@@ -322,11 +346,14 @@ async def _call_llm(
         categories=categories,
         policy=policy,
     )
-    if content_type == "application/pdf":
-        text = pdf_text(data)
-        if text:
-            content.append({"type": "text", "text": f"Receipt document text:\n{text}"})
-    content.append(_attachment_part(content_type, data))
+    if content_type == "application/pdf" and not supports_pdf_input(model=llm.model):
+        for image in pdf_page_images(data):
+            encoded = base64.b64encode(image).decode("ascii")
+            content.append(
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}"}},
+            )
+    else:
+        content.append(_attachment_part(content_type, data))
     response = await acompletion(
         model=llm.model,
         messages=[
@@ -339,8 +366,8 @@ async def _call_llm(
         api_base=llm.api_base,
         timeout=llm.timeout_seconds,
     )
-    content_value = response.choices[0].message.content
-    if not isinstance(content_value, str):
+    content_value = message_content(response)
+    if content_value is None:
         return None
     return _parse_json_object(content_value)
 
@@ -438,5 +465,5 @@ async def check_llm(llm: LlmSettings) -> tuple[bool, str]:
         )
     except Exception as error:  # noqa: BLE001 - report provider errors to the admin
         return False, str(error)[:300]
-    content = response.choices[0].message.content
-    return True, str(content)[:120] if content else "OK"
+    content = message_content(response)
+    return True, content[:120] if content else "OK"

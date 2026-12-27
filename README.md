@@ -52,7 +52,7 @@ Register your company workspace and its first administrator at <http://localhost
 - **Spending policies:** besides the company policy, admins can set per-member overrides (spending limit over a rolling period, allowed categories, foreign-currency and abroad allow/block/inherit) and per-category limits over a rolling period; all are enforced by the API, and the **Rôles et permissions** matrix in settings documents who can do what.
 - New companies receive default categories in their workspace locale.
 
-Receipt extraction goes through [LiteLLM](https://docs.litellm.ai), so one configuration works with any provider. Each company configures its own model in **Paramètres → Extraction automatique des reçus** (`model`, API key stored write-only and shown as `••••1234`, optional API base URL) with a **Test connection** button; when a field is left empty the deployment-wide `LLM_MODEL`, `LLM_API_KEY` and `LLM_API_BASE` variables from `.env` are used instead (see `.env.example`). Images are sent as vision input; PDFs are sent as a document part **plus their extracted text** so text-only or text-and-vision models such as `deepseek/deepseek-flash` still read the receipt. Without a configured model the API falls back to local heuristics (filename and category configuration) and flags the result as non-LLM so the employee reviews every field. Receipts are stored in GridFS, served only to their owner or a company admin in the same organization, and previewed in the expense overlay (images inline, PDFs rendered in-app).
+Receipt extraction goes through [LiteLLM](https://docs.litellm.ai), so one configuration works with any provider. Each company configures its own model in **Paramètres → Extraction automatique des reçus** (`model`, API key stored write-only and shown as `••••1234`, optional API base URL) with a **Test connection** button; when a field is left empty the deployment-wide `LLM_MODEL`, `LLM_API_KEY` and `LLM_API_BASE` variables from `.env` are used instead (see `.env.example`). Images are sent as vision input. PDFs are sent as a document part when LiteLLM reports that the model accepts PDFs (e.g. `openai/gpt-4o-mini`); otherwise the pages are rendered to PNG (up to 3 pages, `pypdfium2`) and sent as images, so models such as `deepseek/deepseek-flash` still read the receipt. Without a configured model the API falls back to local heuristics (filename and category configuration) and flags the result as non-LLM so the employee reviews every field. Receipts are stored in GridFS, served only to their owner or a company admin in the same organization, and previewed in the expense overlay (images inline, PDFs rendered in-app).
 
 Alternatively, bootstrap the first company and administrator with the CLI. It prompts for the administrator password so it does not enter shell history:
 
@@ -82,7 +82,7 @@ Or run the individual checks:
 cd apps/api
 uv sync --locked --dev
 uv run --locked ruff check src tests
-uv run --locked mypy src tests
+uv run --locked pyrefly check
 uv run --locked pytest
 
 cd ../web

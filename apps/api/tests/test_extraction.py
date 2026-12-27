@@ -14,7 +14,7 @@ from rembly.expenses.extraction import (
     check_llm,
     extract_expense,
     llm_settings,
-    pdf_text,
+    pdf_page_images,
 )
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -175,7 +175,7 @@ async def test_extraction_sends_pdf_document_directly(monkeypatch: pytest.Monkey
         )
 
     monkeypatch.setattr(extraction, "acompletion", fake_acompletion)
-    settings = make_settings(LLM_MODEL="anthropic/claude-3-5-haiku-latest", LLM_API_KEY="test-key")
+    settings = make_settings(LLM_MODEL="openai/gpt-4o-mini", LLM_API_KEY="test-key")
 
     result = await extract_expense(
         settings=settings,
@@ -191,7 +191,6 @@ async def test_extraction_sends_pdf_document_directly(monkeypatch: pytest.Monkey
     file_parts = [part for part in user_content if part.get("type") == "file"]
     assert len(file_parts) == 1
     assert file_parts[0]["file"]["file_data"].startswith("data:application/pdf;base64,")
-    assert "Extracted receipt text" not in user_content[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -280,13 +279,15 @@ def build_pdf(text: str) -> bytes:
     return bytes(out)
 
 
-def test_pdf_text_extracts_document_content() -> None:
-    assert "Netflix 19.99 EUR" in pdf_text(build_pdf("Netflix 19.99 EUR 27/12/2026"))
-    assert pdf_text(b"not a pdf") == ""
+def test_pdf_pages_are_rendered_to_png_images() -> None:
+    images = pdf_page_images(build_pdf("Netflix 19.99 EUR 27/12/2026"))
+    assert len(images) == 1
+    assert images[0].startswith(b"\x89PNG\r\n\x1a\n")
+    assert pdf_page_images(b"not a pdf") == []
 
 
 @pytest.mark.asyncio
-async def test_pdf_receipt_sends_extracted_text_to_the_model(
+async def test_pdf_receipt_sends_page_images_when_model_cannot_read_pdfs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, Any] = {}
@@ -317,8 +318,44 @@ async def test_pdf_receipt_sends_extracted_text_to_the_model(
     assert result.engine == "llm"
     assert result.amount == "19.99"
     parts = captured["messages"][1]["content"]
-    assert any("Netflix 19.99 EUR" in str(part.get("text", "")) for part in parts)
+    image_parts = [part for part in parts if part.get("type") == "image_url"]
+    assert len(image_parts) == 1
+    assert image_parts[0]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert not any(part.get("type") == "file" for part in parts)
+
+
+@pytest.mark.asyncio
+async def test_pdf_receipt_keeps_document_part_for_pdf_capable_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return fake_response(
+            {
+                "title": "Netflix",
+                "date": "2026-12-27",
+                "amount": "19.99",
+                "currency": "EUR",
+                "categoryId": "cat-meals",
+                "description": "Netflix subscription",
+            }
+        )
+
+    monkeypatch.setattr(extraction, "acompletion", fake_acompletion)
+    await extract_expense(
+        settings=make_settings(),
+        llm=LlmSettings(model="openai/gpt-4o-mini", api_key="test-key"),
+        filename="NetflixDecembre.pdf",
+        content_type="application/pdf",
+        data=build_pdf("Netflix 19.99 EUR 27/12/2026"),
+        categories=CATEGORIES,
+    )
+
+    parts = captured["messages"][1]["content"]
     assert any(part.get("type") == "file" for part in parts)
+    assert not any(part.get("type") == "image_url" for part in parts)
 
 
 def test_company_llm_settings_override_environment() -> None:

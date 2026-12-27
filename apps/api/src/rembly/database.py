@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import cast
 
@@ -232,7 +232,7 @@ async def init_database(client: AsyncMongoClient[dict[str, object]]) -> None:
 
 
 @asynccontextmanager
-async def database_lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def database_lifespan(app: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     client = create_mongo_client(settings)
     await init_database(client)
