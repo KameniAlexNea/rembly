@@ -23,7 +23,7 @@ from rembly.auth.sessions import (
     hash_session_token,
     parse_session_cookie,
 )
-from rembly.expenses.defaults import seed_default_categories, seed_default_mileage_rates
+from rembly.expenses.services.defaults import seed_default_categories, seed_default_mileage_rates
 from rembly.models.base import utc_now
 from rembly.models.organization import Organization, email_domain, new_organization
 from rembly.models.session import AuthSession, LoginAttempt

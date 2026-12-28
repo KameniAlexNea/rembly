@@ -10,7 +10,7 @@ api-test:
 
 api-lint:
 	cd apps/api && uv run --locked ruff check src tests
-	cd apps/api && uv run --locked mypy src tests
+	cd apps/api && uv run --locked pyrefly check
 
 web-lint:
 	cd apps/web && npm run lint

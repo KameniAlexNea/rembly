@@ -1,7 +1,7 @@
 import asyncio
 
 from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError, VerifyMismatchError
+from argon2.exceptions import VerificationError
 
 _password_hasher = PasswordHasher()
 _dummy_hash = _password_hasher.hash("rembly-dummy-password")
@@ -14,7 +14,7 @@ async def hash_password(password: str) -> str:
 async def verify_password(password_hash: str, password: str) -> bool:
     try:
         return await asyncio.to_thread(_password_hasher.verify, password_hash, password)
-    except (VerificationError, VerifyMismatchError):
+    except VerificationError:
         return False
 
 

@@ -5,6 +5,7 @@ import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from
 
 import { AppShell } from "@/components/app-shell";
 import { Modal } from "@/components/modal";
+import { PdfPreview } from "@/components/pdf-preview";
 import { StatusBadge, type StatusMessages } from "@/components/status-badge";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { apiFetch, apiFetchBlob } from "@/utils/api";
@@ -16,6 +17,7 @@ import {
   type ExtractionResult,
   type MileageRate,
   type ReceiptInfo,
+  type ReportDetail,
   type ReportSummary,
   formatDate,
 } from "@/utils/types";
@@ -76,6 +78,12 @@ type ExpensesMessages = StatusMessages & {
   noCategoriesHint: string;
   expenseLoadFailed: string;
   expenseSaveFailed: string;
+  submitExpense: string;
+  submitSelection: string;
+  submittingSelection: string;
+  selectExpense: string;
+  selectAllExpenses: string;
+  expenseSubmitFailed: string;
   expenseDeleteFailed: string;
   confirmDeleteExpense: string;
   uploadingReceipt: string;
@@ -139,6 +147,8 @@ export function Expenses({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [processing, setProcessing] = useState<"uploading" | "extracting" | null>(null);
@@ -328,6 +338,58 @@ export function Expenses({
     }
   }
 
+  async function persistExpense(current: ExpenseForm): Promise<Expense> {
+    const common = {
+      title: current.title,
+      date: current.date,
+      categoryId: current.categoryId,
+      description: current.description,
+      budgetId: current.budgetId || null,
+    };
+    const payload = current.mileage
+      ? {
+          ...common,
+          mileage: { rateId: current.mileageRateId, distanceKm: current.distanceKm },
+        }
+      : {
+          ...common,
+          amount: current.amount,
+          currency: current.currency,
+          country: current.country.trim().toUpperCase() || null,
+          receiptId: current.receiptId,
+        };
+    if (current.id) {
+      return apiFetch<Expense>(`/expenses/${current.id}`, { method: "PATCH", body: payload });
+    }
+    return apiFetch<Expense>("/expenses", { method: "POST", body: payload });
+  }
+
+  function toggleSelected(id: string) {
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
+
+  async function submitSelection() {
+    if (selectedIds.length === 0) {
+      return;
+    }
+    setBatchBusy(true);
+    setError(null);
+    try {
+      await apiFetch<ReportDetail>("/expenses/submit", {
+        method: "POST",
+        body: { expenseIds: selectedIds },
+      });
+      setSelectedIds([]);
+      refresh();
+    } catch {
+      setError(messages.expenseSubmitFailed);
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
   async function saveExpense(event: FormEvent) {
     event.preventDefault();
     if (!form) {
@@ -335,37 +397,45 @@ export function Expenses({
     }
     setSaving(true);
     setFormError(null);
-    const common = {
-      title: form.title,
-      date: form.date,
-      categoryId: form.categoryId,
-      description: form.description,
-      budgetId: form.budgetId || null,
-    };
-    const payload = form.mileage
-      ? {
-          ...common,
-          mileage: { rateId: form.mileageRateId, distanceKm: form.distanceKm },
-        }
-      : {
-          ...common,
-          amount: form.amount,
-          currency: form.currency,
-          country: form.country.trim().toUpperCase() || null,
-          receiptId: form.receiptId,
-        };
     try {
-      if (form.id) {
-        await apiFetch<Expense>(`/expenses/${form.id}`, { method: "PATCH", body: payload });
-      } else {
-        await apiFetch<Expense>("/expenses", { method: "POST", body: payload });
-      }
+      await persistExpense(form);
       closeOverlay();
       refresh();
     } catch {
       setFormError(messages.expenseSaveFailed);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function saveAndSubmitExpense() {
+    if (!form) {
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
+    try {
+      const saved = await persistExpense(form);
+      await apiFetch<Expense>(`/expenses/${saved.id}/submit`, { method: "POST" });
+      closeOverlay();
+      refresh();
+    } catch {
+      setFormError(messages.expenseSubmitFailed);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function submitExpense(id: string) {
+    setBusyId(id);
+    setError(null);
+    try {
+      await apiFetch<Expense>(`/expenses/${id}/submit`, { method: "POST" });
+      refresh();
+    } catch {
+      setError(messages.expenseSubmitFailed);
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -416,6 +486,14 @@ export function Expenses({
   if (warnings.includes("country_not_allowed")) {
     notices.push(messages.countryPolicyNotice);
   }
+  const draftExpenses = expenses.filter((expense) => expense.status === "draft");
+  const selectableIds = draftExpenses.map((expense) => expense.id);
+  const allSelected =
+    selectableIds.length > 0 && selectableIds.every((id) => selectedIds.includes(id));
+  const selectedTotal = expenses
+    .filter((expense) => selectedIds.includes(expense.id))
+    .reduce((sum, expense) => sum + Number(expense.amount), 0)
+    .toFixed(2);
   const overlayTitle =
     form?.id
       ? messages.edit
@@ -461,58 +539,72 @@ export function Expenses({
               </h1>
               <p className="mt-1 text-sm text-slate-500">{messages.expensesSubtitle}</p>
             </div>
-            <div className="relative">
-              <button
-                aria-expanded={addMenuOpen}
-                className="rounded-xl bg-[var(--primary)] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
-                disabled={categories.length === 0}
-                onClick={() => setAddMenuOpen((value) => !value)}
-                type="button"
-              >
-                + {messages.addExpense} ▾
-              </button>
-              {addMenuOpen ? (
-                <div className="absolute right-0 z-20 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-                  <button
-                    className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
-                    onClick={() => {
-                      setAddMenuOpen(false);
-                      fileInputRef.current?.click();
-                    }}
-                    type="button"
-                  >
-                    {messages.addExpenseFromReceipt}
-                  </button>
-                  <button
-                    className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
-                    onClick={() => {
-                      setAddMenuOpen(false);
-                      openCreate();
-                    }}
-                    type="button"
-                  >
-                    {messages.addExpenseManual}
-                  </button>
-                  <button
-                    className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                    disabled={mileageRates.length === 0}
-                    onClick={() => {
-                      setAddMenuOpen(false);
-                      openMileage();
-                    }}
-                    type="button"
-                  >
-                    {messages.addExpenseMileage}
-                  </button>
-                </div>
+            <div className="flex items-center gap-2">
+              {selectedIds.length > 0 ? (
+                <button
+                  className="rounded-xl border border-[var(--primary)] bg-white px-4 py-2.5 text-sm font-bold text-[var(--primary)] disabled:opacity-60"
+                  disabled={batchBusy}
+                  onClick={submitSelection}
+                  type="button"
+                >
+                  {batchBusy
+                    ? messages.submittingSelection
+                    : `${messages.submitSelection} (${selectedIds.length}) · ${selectedTotal} EUR`}
+                </button>
               ) : null}
-              <input
-                accept="application/pdf,image/png,image/jpeg"
-                className="hidden"
-                onChange={handleFileInput}
-                ref={fileInputRef}
-                type="file"
-              />
+              <div className="relative">
+                <button
+                  aria-expanded={addMenuOpen}
+                  className="rounded-xl bg-[var(--primary)] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                  disabled={categories.length === 0}
+                  onClick={() => setAddMenuOpen((value) => !value)}
+                  type="button"
+                >
+                  + {messages.addExpense} ▾
+                </button>
+                {addMenuOpen ? (
+                  <div className="absolute right-0 z-20 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                    <button
+                      className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                      type="button"
+                    >
+                      {messages.addExpenseFromReceipt}
+                    </button>
+                    <button
+                      className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        openCreate();
+                      }}
+                      type="button"
+                    >
+                      {messages.addExpenseManual}
+                    </button>
+                    <button
+                      className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      disabled={mileageRates.length === 0}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        openMileage();
+                      }}
+                      type="button"
+                    >
+                      {messages.addExpenseMileage}
+                    </button>
+                  </div>
+                ) : null}
+                <input
+                  accept="application/pdf,image/png,image/jpeg"
+                  className="hidden"
+                  onChange={handleFileInput}
+                  ref={fileInputRef}
+                  type="file"
+                />
+              </div>
             </div>
           </div>
 
@@ -550,6 +642,18 @@ export function Expenses({
                 <table className="w-full min-w-[820px] text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                     <tr>
+                      <th className="px-3 py-3">
+                        <input
+                          aria-label={messages.selectAllExpenses}
+                          checked={allSelected}
+                          className="h-4 w-4"
+                          disabled={selectableIds.length === 0}
+                          onChange={() =>
+                            setSelectedIds(allSelected ? [] : selectableIds)
+                          }
+                          type="checkbox"
+                        />
+                      </th>
                       <th className="px-4 py-3 font-semibold">{messages.expenseTitle}</th>
                       <th className="px-4 py-3 font-semibold">{messages.expenseCategory}</th>
                       <th className="px-4 py-3 font-semibold">{messages.expenseDate}</th>
@@ -562,6 +666,16 @@ export function Expenses({
                   <tbody className="divide-y divide-slate-100">
                     {expenses.map((expense) => (
                       <tr key={expense.id}>
+                        <td className="px-3 py-3 align-top">
+                          <input
+                            aria-label={`${messages.selectExpense} ${expense.title}`}
+                            checked={selectedIds.includes(expense.id)}
+                            className="h-4 w-4"
+                            disabled={expense.status !== "draft"}
+                            onChange={() => toggleSelected(expense.id)}
+                            type="checkbox"
+                          />
+                        </td>
                         <td className="px-4 py-3">
                           <p className="font-semibold text-slate-800">{expense.title}</p>
                           <div className="mt-0.5 flex items-center gap-2">
@@ -597,6 +711,14 @@ export function Expenses({
                           <div className="flex justify-end gap-2">
                             {expense.status === "draft" ? (
                               <>
+                                <button
+                                  className="rounded-lg bg-[var(--primary)] px-2.5 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+                                  disabled={busyId === expense.id}
+                                  onClick={() => submitExpense(expense.id)}
+                                  type="button"
+                                >
+                                  {messages.submitExpense}
+                                </button>
                                 <button
                                   className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
                                   onClick={() => openEdit(expense)}
@@ -855,6 +977,8 @@ export function Expenses({
                             className="max-h-[420px] w-full rounded-lg bg-white object-contain"
                             src={visiblePreview.url}
                           />
+                        ) : visiblePreview.contentType === "application/pdf" ? (
+                          <PdfPreview title={messages.receiptPreview} url={visiblePreview.url} />
                         ) : (
                           <iframe
                             className="h-[420px] w-full rounded-lg bg-white"
@@ -888,6 +1012,14 @@ export function Expenses({
                       type="button"
                     >
                       {messages.cancel}
+                    </button>
+                    <button
+                      className="rounded-lg border border-[var(--primary)] bg-white px-4 py-2 text-xs font-bold text-[var(--primary)] disabled:opacity-60"
+                      disabled={saving}
+                      onClick={saveAndSubmitExpense}
+                      type="button"
+                    >
+                      {messages.submitExpense}
                     </button>
                     <button
                       className="rounded-lg bg-[var(--primary)] px-4 py-2 text-xs font-bold text-white disabled:opacity-60"

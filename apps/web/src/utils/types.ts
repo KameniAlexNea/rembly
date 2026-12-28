@@ -24,6 +24,8 @@ export type Budget = {
   currency: string;
   status: string;
   decisionNote: string;
+  decidedAt: string | null;
+  decidedByEmail: string | null;
   consumed: string;
   remaining: string;
   ownerEmail?: string | null;
@@ -53,6 +55,16 @@ export type ExpensePolicy = {
   country: string;
   allowForeignCurrency: boolean;
   allowInternationalExpenses: boolean;
+  llmModel: string;
+  llmApiKeySet: boolean;
+  llmApiKeyHint: string | null;
+  llmApiBase: string | null;
+};
+
+export type LlmTestResult = {
+  ok: boolean;
+  model: string;
+  detail: string;
 };
 
 export type ReceiptInfo = {
@@ -91,6 +103,7 @@ export type ReportSummary = {
   status: string;
   expenseCount: number;
   total: string;
+  reimbursableTotal: string;
   ownerEmail: string | null;
   validatorEmail: string | null;
   decidedAt: string | null;

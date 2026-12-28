@@ -51,7 +51,7 @@ type DashboardMessages = StatusMessages & {
   statActive: string;
   statTeams: string;
   statTeamCount: string;
-  statPendingExpenses: string;
+  statPendingMembers: string;
   statPendingCount: string;
   statNoPending: string;
   pendingApprovalLabel: string;
@@ -235,7 +235,7 @@ export function Dashboard({
                     href={`/${locale}/settings`}
                   >
                     <p className="text-xs font-medium text-slate-500">
-                      {messages.statPendingExpenses}
+                      {messages.statPendingMembers}
                     </p>
                     <p className="mt-2 text-2xl font-bold text-slate-900">
                       {pendingMembers}{" "}

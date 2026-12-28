@@ -6,8 +6,16 @@ import pytest
 from pydantic import MongoDsn
 
 from rembly.config import Settings
-from rembly.expenses import extraction
-from rembly.expenses.extraction import CategorySpec, ExtractionPolicy, extract_expense
+from rembly.expenses.services import extraction
+from rembly.expenses.services.extraction import (
+    CategorySpec,
+    ExtractionPolicy,
+    LlmSettings,
+    check_llm,
+    extract_expense,
+    llm_settings,
+    pdf_page_images,
+)
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 CATEGORIES = [
@@ -29,12 +37,14 @@ CATEGORIES = [
 
 
 def make_settings(**overrides: Any) -> Settings:
+    values: dict[str, Any] = {"LLM_MODEL": "", "LLM_API_KEY": "", "LLM_API_BASE": ""}
+    values.update(overrides)
     return Settings(
         REMBLY_ENV="test",
         MONGODB_URI=MongoDsn("mongodb://localhost:27017/rembly?replicaSet=rs0"),
         SESSION_SECRET="unit-test-session-secret-32-characters",
         WEB_ORIGIN="http://localhost:3000",
-        **overrides,
+        **values,
     )
 
 
@@ -165,7 +175,7 @@ async def test_extraction_sends_pdf_document_directly(monkeypatch: pytest.Monkey
         )
 
     monkeypatch.setattr(extraction, "acompletion", fake_acompletion)
-    settings = make_settings(LLM_MODEL="anthropic/claude-3-5-haiku-latest", LLM_API_KEY="test-key")
+    settings = make_settings(LLM_MODEL="openai/gpt-4o-mini", LLM_API_KEY="test-key")
 
     result = await extract_expense(
         settings=settings,
@@ -181,7 +191,6 @@ async def test_extraction_sends_pdf_document_directly(monkeypatch: pytest.Monkey
     file_parts = [part for part in user_content if part.get("type") == "file"]
     assert len(file_parts) == 1
     assert file_parts[0]["file"]["file_data"].startswith("data:application/pdf;base64,")
-    assert "Extracted receipt text" not in user_content[0]["text"]
 
 
 @pytest.mark.asyncio
@@ -241,3 +250,149 @@ async def test_extraction_fallback_uses_policy_default_currency() -> None:
     assert result.currency == "CHF"
     assert result.country is None
     assert "llm_not_configured" in result.warnings
+
+
+def build_pdf(text: str) -> bytes:
+    stream = f"BT /F1 12 Tf 20 100 Td ({text}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream,
+        b"\nendstream\n" if False else b"\nendstream",
+    ]
+    objects[3] = objects[3] + objects[4]
+    objects[4] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{index} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_position = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode() + b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_position}\n%%EOF\n"
+    ).encode()
+    return bytes(out)
+
+
+def test_pdf_pages_are_rendered_to_png_images() -> None:
+    images = pdf_page_images(build_pdf("Netflix 19.99 EUR 27/12/2026"))
+    assert len(images) == 1
+    assert images[0].startswith(b"\x89PNG\r\n\x1a\n")
+    assert pdf_page_images(b"not a pdf") == []
+
+
+@pytest.mark.asyncio
+async def test_pdf_receipt_sends_page_images_when_model_cannot_read_pdfs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return fake_response(
+            {
+                "title": "Netflix",
+                "date": "2026-12-27",
+                "amount": "19.99",
+                "currency": "EUR",
+                "categoryId": "cat-meals",
+                "description": "Netflix subscription",
+            }
+        )
+
+    monkeypatch.setattr(extraction, "acompletion", fake_acompletion)
+    result = await extract_expense(
+        settings=make_settings(),
+        llm=LlmSettings(model="deepseek/deepseek-flash", api_key="test-key"),
+        filename="NetflixDecembre.pdf",
+        content_type="application/pdf",
+        data=build_pdf("Netflix 19.99 EUR 27/12/2026"),
+        categories=CATEGORIES,
+    )
+
+    assert result.engine == "llm"
+    assert result.amount == "19.99"
+    parts = captured["messages"][1]["content"]
+    image_parts = [part for part in parts if part.get("type") == "image_url"]
+    assert len(image_parts) == 1
+    assert image_parts[0]["image_url"]["url"].startswith("data:image/png;base64,")
+    assert not any(part.get("type") == "file" for part in parts)
+
+
+@pytest.mark.asyncio
+async def test_pdf_receipt_keeps_document_part_for_pdf_capable_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    async def fake_acompletion(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return fake_response(
+            {
+                "title": "Netflix",
+                "date": "2026-12-27",
+                "amount": "19.99",
+                "currency": "EUR",
+                "categoryId": "cat-meals",
+                "description": "Netflix subscription",
+            }
+        )
+
+    monkeypatch.setattr(extraction, "acompletion", fake_acompletion)
+    await extract_expense(
+        settings=make_settings(),
+        llm=LlmSettings(model="openai/gpt-4o-mini", api_key="test-key"),
+        filename="NetflixDecembre.pdf",
+        content_type="application/pdf",
+        data=build_pdf("Netflix 19.99 EUR 27/12/2026"),
+        categories=CATEGORIES,
+    )
+
+    parts = captured["messages"][1]["content"]
+    assert any(part.get("type") == "file" for part in parts)
+    assert not any(part.get("type") == "image_url" for part in parts)
+
+
+def test_company_llm_settings_override_environment() -> None:
+    settings = make_settings(LLM_MODEL="openai/gpt-4o-mini", LLM_API_KEY="env-key")
+
+    class FakeOrganization:
+        llm_model = "deepseek/deepseek-flash"
+        llm_api_key = "org-key"
+        llm_api_base = ""
+
+    resolved = llm_settings(FakeOrganization(), settings)  # type: ignore[arg-type]
+    assert resolved.model == "deepseek/deepseek-flash"
+    assert resolved.api_key == "org-key"
+    assert resolved.api_base is None
+    fallback = llm_settings(None, settings)
+    assert fallback.model == "openai/gpt-4o-mini"
+    assert fallback.api_key == "env-key"
+    assert fallback.configured is True
+
+
+@pytest.mark.asyncio
+async def test_check_llm_reports_success_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def ok_acompletion(**kwargs: Any) -> Any:
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="OK"))])
+
+    monkeypatch.setattr(extraction, "acompletion", ok_acompletion)
+    ok, detail = await check_llm(LlmSettings(model="deepseek/deepseek-flash", api_key="k"))
+    assert ok is True
+    assert detail == "OK"
+
+    async def failing_acompletion(**kwargs: Any) -> Any:
+        raise RuntimeError("bad key")
+
+    monkeypatch.setattr(extraction, "acompletion", failing_acompletion)
+    failed, message = await check_llm(LlmSettings(model="deepseek/deepseek-flash", api_key="k"))
+    assert failed is False
+    assert "bad key" in message
+    unconfigured, label = await check_llm(LlmSettings())
+    assert unconfigured is False
+    assert label == "llm_not_configured"

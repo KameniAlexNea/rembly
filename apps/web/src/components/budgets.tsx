@@ -6,7 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { Modal } from "@/components/modal";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { apiFetch } from "@/utils/api";
-import { CURRENCIES, type Budget } from "@/utils/types";
+import { CURRENCIES, type Budget, formatDateTime } from "@/utils/types";
 
 type BudgetsMessages = {
   dashboard: string;
@@ -49,6 +49,7 @@ type BudgetsMessages = {
   owner: string;
   decisionNote: string;
   decisionNotePlaceholder: string;
+  decidedBy: string;
   approve: string;
   reject: string;
   filterAll: string;
@@ -323,20 +324,16 @@ export function Budgets({
                           <BudgetStatus messages={messages} status={budget.status} />
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {isReviewer ? (
-                            <button
-                              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
-                              onClick={() => {
-                                setNote("");
-                                setDetail(budget);
-                              }}
-                              type="button"
-                            >
-                              {messages.open}
-                            </button>
-                          ) : (
-                            <span className="text-xs text-slate-300">—</span>
-                          )}
+                          <button
+                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                            onClick={() => {
+                              setNote("");
+                              setDetail(budget);
+                            }}
+                            type="button"
+                          >
+                            {messages.open}
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -439,11 +436,15 @@ export function Budgets({
                     {detail.amount} {detail.currency}
                   </span>
                   <span>
+                    {messages.budgetConsumed} : {detail.consumed} {detail.currency}
+                  </span>
+                  <span>
                     {messages.budgetRemaining} : {detail.remaining} {detail.currency}
                   </span>
                 </div>
                 {detail.purpose ? <p className="text-xs text-slate-500">{detail.purpose}</p> : null}
-                {detail.status === "pending" ? (
+
+                {isReviewer && detail.status === "pending" ? (
                   <>
                     <label className="block text-xs font-semibold text-slate-600">
                       {messages.decisionNote}
@@ -476,10 +477,27 @@ export function Budgets({
                     </div>
                   </>
                 ) : null}
-                {detail.decisionNote ? (
-                  <p className="text-xs text-slate-500">
-                    {messages.decisionNote} : {detail.decisionNote}
-                  </p>
+
+                {detail.status !== "pending" ? (
+                  <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                    {detail.decidedByEmail ? (
+                      <p>
+                        <span className="font-semibold">{messages.decidedBy} : </span>
+                        {detail.decidedByEmail}
+                        {detail.decidedAt
+                          ? ` · ${formatDateTime(detail.decidedAt, locale)}`
+                          : ""}
+                      </p>
+                    ) : null}
+                    {detail.decisionNote ? (
+                      <p className="mt-1">
+                        <span className="font-semibold">{messages.decisionNote} : </span>
+                        {detail.decisionNote}
+                      </p>
+                    ) : !detail.decidedByEmail ? (
+                      <p className="italic text-slate-400">{messages.decisionNotePlaceholder}</p>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             </Modal>

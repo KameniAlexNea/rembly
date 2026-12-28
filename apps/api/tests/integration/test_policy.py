@@ -20,6 +20,10 @@ async def test_admin_policy_settings_and_expense_enforcement(
         "country": "FR",
         "allowForeignCurrency": True,
         "allowInternationalExpenses": True,
+        "llmModel": "",
+        "llmApiKeySet": False,
+        "llmApiKeyHint": None,
+        "llmApiBase": None,
     }
     category = await auth_client.post(
         "/admin/categories",
@@ -139,3 +143,79 @@ async def test_admin_policy_settings_and_expense_enforcement(
     assert extracted.status_code == 200
     assert extracted.json()["country"] is None
     assert extracted.json()["currency"] == "EUR"
+
+
+@pytest.mark.asyncio
+async def test_admin_configures_receipt_extraction_llm(
+    auth_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, admin = await create_company("830000014", "admin@llm.example.com")
+    assert (await login(auth_client, str(admin.email), "correct-password-123")).status_code == 200
+    csrf = auth_client.cookies.get("rembly_csrf")
+    assert csrf
+
+    configured = await auth_client.patch(
+        "/admin/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "defaultCurrency": "EUR",
+            "country": "FR",
+            "allowForeignCurrency": True,
+            "allowInternationalExpenses": True,
+            "llmModel": "deepseek/deepseek-flash",
+            "llmApiKey": "sk-secret-key-1234",
+            "llmApiBase": "",
+        },
+    )
+    assert configured.status_code == 200
+    body = configured.json()
+    assert body["llmModel"] == "deepseek/deepseek-flash"
+    assert body["llmApiKeySet"] is True
+    assert body["llmApiKeyHint"] == "••••1234"
+    assert body["llmApiBase"] is None
+    assert "sk-secret-key-1234" not in configured.text
+
+    untouched = await auth_client.patch(
+        "/admin/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "defaultCurrency": "EUR",
+            "country": "FR",
+            "allowForeignCurrency": True,
+            "allowInternationalExpenses": True,
+            "llmModel": "openai/gpt-4o-mini",
+        },
+    )
+    assert untouched.status_code == 200
+    assert untouched.json()["llmModel"] == "openai/gpt-4o-mini"
+    assert untouched.json()["llmApiKeySet"] is True
+
+    captured: dict[str, object] = {}
+
+    async def fake_check(llm: object) -> tuple[bool, str]:
+        captured["model"] = getattr(llm, "model", "")
+        return True, "OK"
+
+    monkeypatch.setattr("rembly.admin.router.check_llm", fake_check)
+    tested = await auth_client.post("/admin/settings/llm-test", headers={"X-CSRF-Token": csrf})
+    assert tested.status_code == 200
+    assert tested.json() == {"ok": True, "model": "openai/gpt-4o-mini", "detail": "OK"}
+    assert captured["model"] == "openai/gpt-4o-mini"
+
+    cleared = await auth_client.patch(
+        "/admin/settings",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "defaultCurrency": "EUR",
+            "country": "FR",
+            "allowForeignCurrency": True,
+            "allowInternationalExpenses": True,
+            "llmModel": "",
+            "llmApiKey": "",
+        },
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["llmModel"] == ""
+    assert cleared.json()["llmApiKeySet"] is False
+    assert cleared.json()["llmApiKeyHint"] is None

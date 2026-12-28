@@ -1,10 +1,11 @@
 from beanie import PydanticObjectId
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pymongo.errors import DuplicateKeyError
 
 from rembly.admin.schemas import (
     CreateTeamInput,
     CreateUserInput,
+    LlmTestView,
     OrganizationView,
     PolicyInput,
     PolicyView,
@@ -15,6 +16,8 @@ from rembly.admin.schemas import (
 from rembly.auth.dependencies import Admin, Authenticated, require_csrf
 from rembly.auth.router import unusable_password_hash, user_view
 from rembly.auth.schemas import UserView
+from rembly.config import Settings
+from rembly.expenses.services.extraction import check_llm, llm_settings
 from rembly.models.base import utc_now
 from rembly.models.category import Category
 from rembly.models.organization import Organization, email_domain
@@ -41,12 +44,23 @@ async def get_organization(context: Authenticated) -> OrganizationView:
     )
 
 
+def api_key_hint(api_key: str | None) -> str | None:
+    if not api_key:
+        return None
+    visible = api_key[-4:] if len(api_key) > 4 else api_key
+    return f"••••{visible}"
+
+
 def policy_view(organization: Organization) -> PolicyView:
     return PolicyView(
         default_currency=organization.default_currency,
         country=organization.country,
         allow_foreign_currency=organization.allow_foreign_currency,
         allow_international_expenses=organization.allow_international_expenses,
+        llm_model=organization.llm_model,
+        llm_api_key_set=bool(organization.llm_api_key),
+        llm_api_key_hint=api_key_hint(organization.llm_api_key),
+        llm_api_base=organization.llm_api_base,
     )
 
 
@@ -64,19 +78,43 @@ async def get_policy(context: Admin) -> PolicyView:
 async def update_policy(payload: PolicyInput, context: Admin) -> PolicyView:
     if context.organization.id is None:
         raise RuntimeError("persisted organization is required")
-    await context.organization.set(
-        {
-            "defaultCurrency": payload.default_currency,
-            "country": payload.country,
-            "allowForeignCurrency": payload.allow_foreign_currency,
-            "allowInternationalExpenses": payload.allow_international_expenses,
-            "updatedAt": utc_now(),
-        }
-    )
+    fields = payload.model_fields_set
+    updates: dict[str, object] = {"updatedAt": utc_now()}
+    if "default_currency" in fields and payload.default_currency is not None:
+        updates["defaultCurrency"] = payload.default_currency
+    if "country" in fields and payload.country is not None:
+        updates["country"] = payload.country
+    if "allow_foreign_currency" in fields and payload.allow_foreign_currency is not None:
+        updates["allowForeignCurrency"] = payload.allow_foreign_currency
+    if (
+        "allow_international_expenses" in fields
+        and payload.allow_international_expenses is not None
+    ):
+        updates["allowInternationalExpenses"] = payload.allow_international_expenses
+    if "llm_model" in fields:
+        updates["llmModel"] = (payload.llm_model or "").strip()
+    if "llm_api_key" in fields:
+        updates["llmApiKey"] = (payload.llm_api_key or "").strip() or None
+    if "llm_api_base" in fields:
+        updates["llmApiBase"] = (payload.llm_api_base or "").strip() or None
+    await context.organization.set(updates)
     refreshed = await Organization.find_one({"_id": context.organization.id})
     if refreshed is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
     return policy_view(refreshed)
+
+
+@router.post(
+    "/admin/settings/llm-test",
+    response_model=LlmTestView,
+    response_model_by_alias=True,
+    dependencies=[Depends(require_csrf)],
+)
+async def test_llm_configuration(request: Request, context: Admin) -> LlmTestView:
+    settings: Settings = request.app.state.settings
+    llm = llm_settings(context.organization, settings)
+    ok, detail = await check_llm(llm)
+    return LlmTestView(ok=ok, model=llm.model, detail=detail)
 
 
 @router.get("/admin/users", response_model=list[UserView], response_model_by_alias=True)

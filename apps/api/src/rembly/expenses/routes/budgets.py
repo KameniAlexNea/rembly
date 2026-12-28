@@ -1,3 +1,4 @@
+import datetime
 from collections import defaultdict
 from decimal import Decimal
 from typing import Annotated
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
 
 from rembly.auth.dependencies import Authenticated, Reviewer, require_csrf
-from rembly.expenses.router import require_org_id, require_user_id
+from rembly.expenses.routes.access import require_org_id, require_user_id
 from rembly.expenses.schemas import DecisionInput, StrictInput
 from rembly.models.base import utc_now
 from rembly.models.budget import BudgetRequest, BudgetStatus
@@ -39,6 +40,8 @@ class BudgetView(BaseModel):
     currency: str
     status: str
     decision_note: str = Field(serialization_alias="decisionNote", default="")
+    decided_at: datetime.datetime | None = Field(serialization_alias="decidedAt", default=None)
+    decided_by_email: str | None = Field(serialization_alias="decidedByEmail", default=None)
     consumed: str
     remaining: str
     owner_email: str | None = Field(serialization_alias="ownerEmail", default=None)
@@ -69,6 +72,7 @@ def budget_view(
     budget: BudgetRequest,
     consumed: Decimal,
     owner_email: str | None = None,
+    decided_by_email: str | None = None,
 ) -> BudgetView:
     if budget.id is None:
         raise RuntimeError("persisted budget is required")
@@ -82,25 +86,37 @@ def budget_view(
         currency=budget.currency,
         status=str(budget.status),
         decision_note=budget.decision_note,
+        decided_at=budget.decided_at,
+        decided_by_email=decided_by_email,
         consumed=str(consumed.quantize(Decimal("0.01"))),
         remaining=str(remaining.quantize(Decimal("0.01"))),
         owner_email=owner_email,
     )
 
 
+async def budget_emails(
+    org_id: PydanticObjectId,
+    budgets: list[BudgetRequest],
+) -> dict[PydanticObjectId, str]:
+    user_ids = {budget.owner_id for budget in budgets}
+    user_ids.update(budget.decided_by for budget in budgets if budget.decided_by is not None)
+    users = await User.find({"_id": {"$in": list(user_ids)}, "orgId": org_id}).to_list()
+    return {user.id: str(user.email) for user in users if user.id is not None}
+
+
 async def budget_views(
     org_id: PydanticObjectId,
     budgets: list[BudgetRequest],
-    *,
-    owner_emails: dict[PydanticObjectId, str] | None = None,
 ) -> list[BudgetView]:
     consumed = await consumption_by_budget(org_id, budgets)
+    emails = await budget_emails(org_id, budgets)
     ordered = sorted(budgets, key=lambda budget: budget.created_at, reverse=True)
     return [
         budget_view(
             budget,
             consumed.get(budget.id, Decimal("0")) if budget.id is not None else Decimal("0"),
-            owner_email=(owner_emails.get(budget.owner_id) if owner_emails is not None else None),
+            owner_email=emails.get(budget.owner_id),
+            decided_by_email=emails.get(budget.decided_by) if budget.decided_by else None,
         )
         for budget in ordered
     ]
@@ -153,10 +169,7 @@ async def list_all_budgets(
     if budget_status is not None:
         query["status"] = budget_status.value
     budgets = await BudgetRequest.find(query).to_list()
-    owner_ids = {budget.owner_id for budget in budgets}
-    owners = await User.find({"_id": {"$in": list(owner_ids)}, "orgId": org_id}).to_list()
-    emails = {owner.id: str(owner.email) for owner in owners if owner.id is not None}
-    return await budget_views(org_id, budgets, owner_emails=emails)
+    return await budget_views(org_id, budgets)
 
 
 async def decide_budget(
@@ -185,7 +198,13 @@ async def decide_budget(
     )
     refreshed = await find_budget(budget_id, org_id)
     consumed = await consumption_by_budget(org_id, [refreshed])
-    return budget_view(refreshed, consumed.get(budget_id, Decimal("0")))
+    emails = await budget_emails(org_id, [refreshed])
+    return budget_view(
+        refreshed,
+        consumed.get(budget_id, Decimal("0")),
+        owner_email=emails.get(refreshed.owner_id),
+        decided_by_email=emails.get(refreshed.decided_by) if refreshed.decided_by else None,
+    )
 
 
 @router.post(

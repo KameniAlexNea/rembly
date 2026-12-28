@@ -1,4 +1,5 @@
 import datetime
+from typing import Literal
 
 from beanie import PydanticObjectId
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -136,12 +137,21 @@ class ExpenseUpdateInput(StrictInput):
     description: str | None = Field(default=None, max_length=1000)
     country: str | None = Field(default=None, pattern=r"^[A-Z]{2}$")
     receipt_id: PydanticObjectId | None = Field(default=None, alias="receiptId")
+    budget_id: PydanticObjectId | None = Field(default=None, alias="budgetId")
     mileage: MileageInput | None = None
 
     @field_validator("amount")
     @classmethod
     def validate_amount(cls, value: str | None) -> str | None:
         return None if value is None else _validated_amount(value)
+
+
+class ExpenseSubmitInput(StrictInput):
+    expense_ids: list[PydanticObjectId] = Field(
+        alias="expenseIds",
+        min_length=1,
+        max_length=200,
+    )
 
 
 class ExpenseView(BaseModel):
@@ -191,6 +201,11 @@ class DecisionInput(StrictInput):
     note: str = Field(default="", max_length=1000)
 
 
+class ExpenseDecisionInput(StrictInput):
+    decision: Literal["approve", "reject"]
+    note: str = Field(default="", max_length=1000)
+
+
 class ReportEventView(BaseModel):
     type: str
     at: datetime.datetime
@@ -207,6 +222,7 @@ class ReportSummaryView(BaseModel):
     status: str
     expense_count: int = Field(serialization_alias="expenseCount")
     total: str
+    reimbursable_total: str = Field(serialization_alias="reimbursableTotal", default="0.00")
     owner_email: str | None = Field(serialization_alias="ownerEmail", default=None)
     validator_email: str | None = Field(serialization_alias="validatorEmail", default=None)
     decided_at: datetime.datetime | None = Field(serialization_alias="decidedAt", default=None)

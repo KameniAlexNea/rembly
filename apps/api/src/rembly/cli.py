@@ -7,7 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from rembly.auth.passwords import hash_password
 from rembly.database import create_mongo_client, init_database
-from rembly.expenses.defaults import seed_default_categories, seed_default_mileage_rates
+from rembly.expenses.services.defaults import seed_default_categories, seed_default_mileage_rates
 from rembly.models.organization import (
     Organization,
     email_domain,

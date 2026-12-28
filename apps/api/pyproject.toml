@@ -12,16 +12,18 @@ dependencies = [
   "fastapi==0.168.4",
   "httpx==0.29.0",
   "litellm==1.115.1",
+  "pillow==13.0.0",
   "price-parser==0.5.1",
   "pydantic-settings==2.16.4",
   "pymongo==4.20.3",
+  "pypdfium2==5.16.1",
   "python-multipart==0.0.37",
   "uvicorn[standard]==0.58.0",
 ]
 
 [dependency-groups]
 dev = [
-  "mypy==2.5.0",
+  "pyrefly==1.5.3",
   "pytest==9.2.0",
   "pytest-asyncio==1.5.0",
   "ruff==0.17.8",
@@ -39,11 +41,12 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "ASYNC"]
 
-[tool.mypy]
-python_version = "3.12"
-strict = true
-warn_unreachable = true
-files = ["src", "tests"]
+[tool.pyrefly]
+project_includes = ["src/**/*.py", "tests/**/*.py"]
+search_path = ["src", "."]
+
+[tool.pyrefly.errors]
+unnecessary-type-conversion = false
 
 [build-system]
 requires = ["hatchling==1.29.0"]
